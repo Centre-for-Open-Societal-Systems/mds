@@ -303,7 +303,7 @@ export default function CatalogueOverview() {
 
             <ErrorBox message={listsQuery.error} />
 
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <StatTile
                     label={t("reference_data")}
                     href="/datasets?type=catalog"
@@ -327,18 +327,6 @@ export default function CatalogueOverview() {
                     href="#pending"
                     value={pending.submitted.length + pending.drafts.length}
                     sub={t("home_pending_sub", { submitted: pending.submitted.length, drafts: pending.drafts.length })}
-                />
-                <StatTile
-                    label={t("releases")}
-                    href="/releases"
-                    value={releasesQuery.data ? releases.length : "…"}
-                    sub={
-                        latestRelease
-                            ? t("home_latest_release", { code: latestRelease.release_code })
-                            : releasesQuery.data
-                              ? t("cat_no_releases")
-                              : undefined
-                    }
                 />
             </div>
 

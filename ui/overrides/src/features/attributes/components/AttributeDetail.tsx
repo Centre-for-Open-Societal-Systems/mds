@@ -20,6 +20,7 @@ import VersionHistoryActivity from "@/features/catalogue/components/VersionHisto
 import { ErrorBox, Panel, Tabs, localizedLabel } from "@/features/catalogue/components/ui";
 import { LicenceText, VisibilityBadge } from "@/features/catalogue/components/Publication";
 import { themeKey, themeLabel } from "@/features/catalogue/theme";
+import { deriveDataSource } from "@/features/catalogue/dataSource";
 import type { GetListResponse, GetListVersionsResponse, JsonSchema, VersionRef } from "@/features/catalogue/types";
 import { useCatalogueLists } from "../hooks";
 import AttributeDialog from "./AttributeDialog";
@@ -123,7 +124,14 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                 </button>
                 <span className="text-[22px] text-black">&gt;</span>
                 {title ? (
-                    <h1 className="font-semibold text-[18px] text-black">{title}</h1>
+                    <div className="flex items-center gap-2.5">
+                        <h1 className="font-semibold text-[18px] text-black">{title}</h1>
+                        {draft ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-blue-50 text-blue-700 border border-blue-200">
+                                {t("cat_status_DRAFT") || "Draft"}
+                            </span>
+                        ) : null}
+                    </div>
                 ) : (
                     <div className="h-6 bg-gray-200 rounded animate-pulse w-1/4"></div>
                 )}
@@ -284,7 +292,7 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                             ) : null}
 
                             {/* Metadata Grid */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                                 <div className="p-3.5 bg-gray-50/50 rounded-lg border border-gray-200">
                                     <div className="text-[12px] font-semibold text-gray-500 uppercase tracking-wider">
                                         {t("cat_owner_org") || "Publisher"}
@@ -313,6 +321,15 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                                         ) : (
                                             "—"
                                         )}
+                                    </div>
+                                </div>
+
+                                <div className="p-3.5 bg-gray-50/50 rounded-lg border border-gray-200">
+                                    <div className="text-[12px] font-semibold text-gray-500 uppercase tracking-wider">
+                                        Data source{shown ? ` (v${shown.version_no})` : ""}
+                                    </div>
+                                    <div className="text-[14px] font-medium text-gray-900 mt-1">
+                                        {deriveDataSource(shown, { ownerOrg: list.owner_org })}
                                     </div>
                                 </div>
                             </div>

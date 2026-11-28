@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import Pagination from "@/components/Pagination";
 import DeleteButton from "@/components/DeleteButton";
 import EditButton from "@/components/EditButton";
@@ -96,7 +97,7 @@ export default function GeoChildrenTable({
     : filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const showPagination =
     Boolean(selected) && !loading && !error && total > 0 && !isForked;
-  const showFooter = Boolean(footerActions) || showPagination;
+  const showFooter = Boolean(footerActions);
 
   const toggleSort = (key: typeof sortKey) => {
     if (sortKey === key) {
@@ -114,16 +115,6 @@ export default function GeoChildrenTable({
       <div className="flex w-fit flex-wrap items-center gap-2">
         {footerActions}
       </div>
-      {showPagination ? (
-        <div className="ml-auto w-fit">
-          <Pagination
-            page={currentPage}
-            pageSize={pageSize}
-            total={total}
-            onPageChange={setPage}
-          />
-        </div>
-      ) : null}
     </div>
   ) : null;
 
@@ -153,12 +144,41 @@ export default function GeoChildrenTable({
 
   return (
     <div className="absolute inset-0 flex flex-col">
-      <div className="shrink-0 border-b border-gray-200 px-5 py-2.5">
-        <div className="text-[16px] leading-none tracking-normal text-black">
-          {title || t("geo_children")}
+      <div className="shrink-0 border-b border-gray-200 px-5 py-2.5 flex items-center justify-between gap-3">
+        <div>
+          <div className="text-[16px] leading-none tracking-normal text-black">
+            {title || t("geo_children")}
+          </div>
+          {subtitle ? (
+            <p className="mt-1.5 text-[12px] text-gray-400">{subtitle}</p>
+          ) : null}
         </div>
-        {subtitle ? (
-          <p className="mt-1.5 text-[12px] text-gray-400">{subtitle}</p>
+        {showPagination ? (
+          <div className="shrink-0 flex items-center gap-2.5 text-[13px] text-gray-500">
+            <span>
+              {(currentPage - 1) * pageSize + 1} - {Math.min(currentPage * pageSize, total)} of {total}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setPage(currentPage - 1)}
+                className="p-1 rounded-md border border-gray-200 hover:bg-gray-100 text-gray-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                aria-label="Previous page"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage(currentPage + 1)}
+                className="p-1 rounded-md border border-gray-200 hover:bg-gray-100 text-gray-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                aria-label="Next page"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
         ) : null}
       </div>
 

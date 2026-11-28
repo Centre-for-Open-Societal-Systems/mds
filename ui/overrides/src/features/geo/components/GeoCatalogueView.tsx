@@ -19,6 +19,7 @@ import type {
     VersionRef,
 } from "@/features/catalogue/types";
 import GeoSettingsDialog from "./GeoSettingsDialog";
+import { deriveDataSource } from "@/features/catalogue/dataSource";
 import GeoBoundaries from "./GeoBoundaries";
 import GeoChangeEvents from "./GeoChangeEvents";
 import GeoCrosswalk from "./GeoCrosswalk";
@@ -124,7 +125,7 @@ export default function GeoCatalogueView() {
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
-                <h1 className="font-semibold text-[24px] text-black">{t("geo_locations")}</h1>
+                <h1 className="font-semibold text-[18px] text-black">{t("geo_locations")}</h1>
             </div>
 
             {settingsOpen ? (
@@ -162,29 +163,17 @@ export default function GeoCatalogueView() {
             <Tabs<TabKey> tabs={tabs} active={activeTab} onChange={setTab} />
 
             {shown && activeTab === "hierarchy" ? (
-                <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-4">
-                        <label className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700">
-                            <input
-                                type="checkbox"
-                                checked={includeRetired}
-                                onChange={(e) => setIncludeRetired(e.target.checked)}
-                                className="h-4 w-4 accent-[#f4bb1b]"
-                            />
-                            {t("cat_include_retired")}
-                        </label>
-                    </div>
-                    <GeoHierarchyExplorer
-                        key={`${String(effective)}-${includeRetired}-${treeNonce}`}
-                        version={effective}
-                        editable={editable}
-                        includeRetired={includeRetired}
-                        embedded
-                        onChanged={refreshMeta}
-                        onEditCatalog={canEdit && !editable ? handleEditCatalog : undefined}
-                        onEditSettings={canEdit ? () => setSettingsOpen(true) : undefined}
-                    />
-                </div>
+                <GeoHierarchyExplorer
+                    key={`${String(effective)}-${includeRetired}-${treeNonce}`}
+                    version={effective}
+                    editable={editable}
+                    includeRetired={includeRetired}
+                    onIncludeRetiredChange={setIncludeRetired}
+                    embedded
+                    onChanged={refreshMeta}
+                    onEditCatalog={canEdit && !editable ? handleEditCatalog : undefined}
+                    onEditSettings={canEdit ? () => setSettingsOpen(true) : undefined}
+                />
             ) : null}
 
             {shown && activeTab === "units" ? (
@@ -266,7 +255,7 @@ export default function GeoCatalogueView() {
                             </div>
 
                             {/* Metadata Grid */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                                 <div className="p-3.5 bg-gray-50/50 rounded-lg border border-gray-200">
                                     <div className="text-[12px] font-semibold text-gray-500 uppercase tracking-wider">
                                         {t("cat_country") || "Country"}
@@ -295,6 +284,15 @@ export default function GeoCatalogueView() {
                                         ) : (
                                             "—"
                                         )}
+                                    </div>
+                                </div>
+
+                                <div className="p-3.5 bg-gray-50/50 rounded-lg border border-gray-200">
+                                    <div className="text-[12px] font-semibold text-gray-500 uppercase tracking-wider">
+                                        Data source{shown ? ` (v${shown.version_no})` : ""}
+                                    </div>
+                                    <div className="text-[14px] font-medium text-gray-900 mt-1">
+                                        {deriveDataSource(shown, { ownerOrg: shown?.owner_org, isGeo: true })}
                                     </div>
                                 </div>
                             </div>

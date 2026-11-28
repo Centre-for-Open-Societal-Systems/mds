@@ -145,6 +145,7 @@ export default function AttributeValueDialog({
         setSaveError(null);
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
+        delete finalAttributes.mds_id;
         if (isCatalog) {
             finalAttributes.certification_status = certificationStatus;
         }

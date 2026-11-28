@@ -211,7 +211,7 @@ export default function AttributeListExplorer() {
                             <thead>
                                 <tr>
                                     <th className={th} style={{ width: "5%" }}>{t("col_no")}</th>
-                                    <th className={th} style={{ width: "24%" }}>{t("cat_dataset")}</th>
+                                    <th className={th} style={{ width: "24%" }}>{activeType === "lookup" ? "Lookup" : t("cat_dataset")}</th>
                                     <th className={th} style={{ width: "13%" }}>{t("cat_theme")}</th>
                                     <th className={th} style={{ width: "15%" }}>{t("cat_owner_org")}</th>
                                     <th className={th} style={{ width: "11%" }}>{t("cat_published_version")}</th>

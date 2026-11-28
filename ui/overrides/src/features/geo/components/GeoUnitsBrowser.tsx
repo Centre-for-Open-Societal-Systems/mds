@@ -4,10 +4,12 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ChevronLeft, ChevronRight, Edit3, Settings } from "lucide-react";
 import { toast } from "react-toastify";
+import AddButton from "@/components/AddButton";
 import EditButton from "@/components/EditButton";
 import DeleteButton from "@/components/DeleteButton";
 import SearchInput from "@/components/SearchInput";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { useRbac } from "@/context/RbacContext";
 import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
 import { ErrorBox, StatusBadge, formatDate, localizedLabel, tdClass, thClass } from "@/features/catalogue/components/ui";
 import type { CatalogueGeoLevel, GeoUnit, GetGeoUnitsResponse, VersionRef } from "@/features/catalogue/types";
@@ -38,11 +40,14 @@ export default function GeoUnitsBrowser({
     const t = useTranslations();
     const locale = useLocale();
     const call = useCatalogueApi();
+    const { can } = useRbac();
+    const canEditGeo = editable && can("geo:edit");
     const [level, setLevel] = useState("");
     const [parent, setParent] = useState("");
     const [search, setSearch] = useState("");
     const [includeRetired, setIncludeRetired] = useState(false);
     const [page, setPage] = useState(1);
+    const [adding, setAdding] = useState(false);
     const [editing, setEditing] = useState<GeoUnit | null>(null);
     const [retiring, setRetiring] = useState<GeoUnit | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
@@ -153,7 +158,7 @@ export default function GeoUnitsBrowser({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-2xs"
                     >
                         <Edit3 size={16} />
-                        <span>{t("cat_open_draft") || "Edit catalog"}</span>
+                        <span>Edit geography</span>
                     </button>
                 )}
                 <SearchInput
@@ -164,6 +169,9 @@ export default function GeoUnitsBrowser({
                     }}
                     placeholder={t("cat_search_units")}
                 />
+                {canEditGeo ? (
+                    <AddButton onClick={() => setAdding(true)} label={t("geo_add_level_value")} />
+                ) : null}
                 <label className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700">
                     <input
                         type="checkbox"
@@ -288,6 +296,23 @@ export default function GeoUnitsBrowser({
                     </tbody>
                 </table>
             </div>
+
+            {adding && canEditGeo ? (
+                <GeoNodeDialog
+                    open
+                    mode="add"
+                    title={t("geo_add_level_value")}
+                    nameLabel={t("geo_level_value_mnemonic")}
+                    levelId={level || levels[0]?.level_id || ""}
+                    levelChoices={levels.map((l) => ({
+                        levelId: l.level_id,
+                        label: levelName(l.level_id),
+                    }))}
+                    parentLevelValueId={parent.trim() || null}
+                    onClose={() => setAdding(false)}
+                    onSuccess={changed}
+                />
+            ) : null}
 
             {editing ? (
                 <GeoNodeDialog

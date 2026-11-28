@@ -45,13 +45,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       isActive: pathname === "/geo-locations" || pathname.startsWith("/geo-locations/"),
     },
     {
-      id: "releases",
-      href: "/releases",
-      label: "Releases",
-      Icon: Package,
-      isActive: pathname === "/releases" || pathname.startsWith("/releases/"),
-    },
-    {
       id: "changes",
       href: "/changes",
       label: "Activity",

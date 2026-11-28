@@ -103,7 +103,7 @@ export default function AttributeValuesView({
                 }
             }
         }
-        const combinedKeys = Array.from(new Set([...declaredKeys, ...Array.from(recordKeys)]));
+        const combinedKeys = Array.from(new Set([...declaredKeys, ...Array.from(recordKeys)])).filter((k) => k !== "mds_id");
         return combinedKeys.map((key) => {
             const def = schemaProps[key];
             const title = def?.title || def?.description || key.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
@@ -114,6 +114,16 @@ export default function AttributeValuesView({
             };
         });
     }, [schemaProps, allValues]);
+
+    const isCropCatalog = list.list_id === "CROP_CATALOG" || list.list_code === "CROP_CATALOG";
+    const certField = useMemo(
+        () => schemaFields.find((f) => f.key === "certification_status") ?? null,
+        [schemaFields],
+    );
+    const regularSchemaFields = useMemo(
+        () => schemaFields.filter((f) => f.key !== "certification_status"),
+        [schemaFields],
+    );
 
     const isHierarchical = list.is_hierarchical;
     const searching = Boolean(searchText.trim());
@@ -202,7 +212,7 @@ export default function AttributeValuesView({
     };
 
     const showActions = editable;
-    const totalColumns = 5 + (schemaFields.length > 0 ? schemaFields.length : 1) + (showActions ? 1 : 0) + 1;
+    const totalColumns = 6 + (schemaFields.length > 0 ? schemaFields.length : 1) + (showActions ? 1 : 0) + 1;
 
     return (
         <div className="space-y-4">
@@ -343,13 +353,14 @@ export default function AttributeValuesView({
                                     {/* 1. Small Elaborate Icon Column (First) */}
                                     <th className={th} style={{ width: "40px", paddingLeft: "16px", paddingRight: "4px" }}></th>
                                     <th className={th} style={{ width: "50px" }}>{t("col_no")}</th>
-                                    <th className={th} style={{ minWidth: "100px" }}>{t("value_code")}</th>
+                                    <th className={th} style={{ minWidth: "90px" }}>ID</th>
+                                    <th className={th} style={{ minWidth: "100px" }}>{isCropCatalog ? "ES code" : t("value_code")}</th>
                                     {/* Changed from 'Label' to 'Name' */}
                                     <th className={th} style={{ minWidth: "160px" }}>Name</th>
 
                                     {/* Dynamic Columns for Schema Properties */}
                                     {schemaFields.length > 0 ? (
-                                        schemaFields.map((field) => (
+                                        regularSchemaFields.map((field) => (
                                             <th
                                                 key={field.key}
                                                 className={th}
@@ -366,8 +377,19 @@ export default function AttributeValuesView({
                                         </th>
                                     )}
 
-                                    {/* Sort Order and Status moved to the end */}
+                                    {/* Sort Order, Certification Status (if present), and Status at the end */}
                                     <th className={th} style={{ width: "80px" }}>{t("sort_order")}</th>
+                                    {certField ? (
+                                        <th
+                                            key={certField.key}
+                                            className={th}
+                                            style={{ minWidth: "140px", maxWidth: "260px" }}
+                                        >
+                                            <div className="line-clamp-2 break-words whitespace-normal leading-snug">
+                                                {certField.title}
+                                            </div>
+                                        </th>
+                                    ) : null}
                                     <th className={th} style={{ width: "90px" }}>{t("col_status")}</th>
 
                                     {showActions ? (
@@ -415,6 +437,9 @@ export default function AttributeValuesView({
                                                 <td className="py-2.5 px-6 align-top text-[15px] text-gray-500">
                                                     {String((currentPage - 1) * PAGE_SIZE + idx + 1).padStart(2, "0")}
                                                 </td>
+                                                <td className="py-2.5 px-6 align-top font-mono text-[13px] font-semibold text-gray-800 whitespace-nowrap">
+                                                    {item.attributes?.mds_id ? String(item.attributes.mds_id) : "—"}
+                                                </td>
                                                 <td className="py-2.5 px-6 align-top font-mono text-[14px]" style={{ minWidth: "120px", maxWidth: "180px" }}>
                                                     <div className="truncate" title={item.value_code}>
                                                         {item.value_code}
@@ -441,39 +466,15 @@ export default function AttributeValuesView({
 
                                                 {/* Dynamic Field Values or Fallback Attribute Summary */}
                                                 {schemaFields.length > 0 ? (
-                                                    schemaFields.map((field) => {
+                                                    regularSchemaFields.map((field) => {
                                                         const val = item.attributes?.[field.key];
-                                                        const isCert = field.key === "certification_status";
-
-                                                        let content;
-                                                        if (isCert) {
-                                                            const certStr = String(val || "").toLowerCase();
-                                                            const certified = certStr.includes("cert") && !certStr.includes("uncert");
-                                                            content = (
-                                                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-semibold border ${certified
-                                                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                                                    : "bg-amber-50 text-amber-800 border-amber-200"
-                                                                    }`}>
-                                                                    {certified ? "Certified" : "Uncertified"}
-                                                                </span>
-                                                            );
-                                                        } else {
-                                                            const displayVal = val === null || val === undefined
-                                                                ? "—"
-                                                                : typeof val === "boolean"
-                                                                    ? (val ? t("yes") : t("no"))
-                                                                    : typeof val === "object"
-                                                                        ? JSON.stringify(val)
-                                                                        : String(val);
-                                                            content = (
-                                                                <div
-                                                                    className="line-clamp-3 break-words whitespace-normal leading-relaxed text-gray-800"
-                                                                    title={displayVal !== "—" ? `${field.title}: ${displayVal}` : undefined}
-                                                                >
-                                                                    {displayVal}
-                                                                </div>
-                                                            );
-                                                        }
+                                                        const displayVal = val === null || val === undefined
+                                                            ? "—"
+                                                            : typeof val === "boolean"
+                                                                ? (val ? t("yes") : t("no"))
+                                                                : typeof val === "object"
+                                                                    ? JSON.stringify(val)
+                                                                    : String(val);
 
                                                         return (
                                                             <td
@@ -481,7 +482,12 @@ export default function AttributeValuesView({
                                                                 className="py-2.5 px-6 align-top text-[14px] text-gray-700"
                                                                 style={{ minWidth: "140px", maxWidth: "260px" }}
                                                             >
-                                                                {content}
+                                                                <div
+                                                                    className="line-clamp-3 break-words whitespace-normal leading-relaxed text-gray-800"
+                                                                    title={displayVal !== "—" ? `${field.title}: ${displayVal}` : undefined}
+                                                                >
+                                                                    {displayVal}
+                                                                </div>
                                                             </td>
                                                         );
                                                     })
@@ -493,8 +499,27 @@ export default function AttributeValuesView({
                                                     </td>
                                                 )}
 
-                                                {/* Sort Order and Status moved to the end */}
+                                                {/* Sort Order, Certification Status (right before Status), and Status */}
                                                 <td className="py-2.5 px-6 align-top text-[15px] text-gray-600">{item.sort_order ?? 0}</td>
+                                                {certField ? (() => {
+                                                    const certVal = item.attributes?.certification_status;
+                                                    const certStr = String(certVal || "").toLowerCase();
+                                                    const certified = certStr.includes("cert") && !certStr.includes("uncert");
+                                                    return (
+                                                        <td
+                                                            key={certField.key}
+                                                            className="py-2.5 px-6 align-top text-[14px] text-gray-700"
+                                                            style={{ minWidth: "140px", maxWidth: "260px" }}
+                                                        >
+                                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-semibold border ${certified
+                                                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                                                : "bg-amber-50 text-amber-800 border-amber-200"
+                                                                }`}>
+                                                                {certified ? "Certified" : "Uncertified"}
+                                                            </span>
+                                                        </td>
+                                                    );
+                                                })() : null}
                                                 <td className="py-2.5 px-6 align-top">
                                                     <StatusBadge status={item.status} label={t(`cat_status_${item.status}`)} />
                                                 </td>

@@ -75,13 +75,6 @@ export default function Sidebar() {
       isActive: pathname === "/geo-locations" || pathname.startsWith("/geo-locations/"),
     },
     {
-      id: "releases",
-      label: "Releases",
-      href: "/releases",
-      Icon: Package,
-      isActive: pathname === "/releases" || pathname.startsWith("/releases/"),
-    },
-    {
       id: "changes",
       label: "Activity",
       href: "/changes",

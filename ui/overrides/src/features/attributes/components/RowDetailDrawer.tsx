@@ -34,8 +34,9 @@ export default function RowDetailDrawer({
     };
 
     const attrs = value.attributes ?? {};
+    const mdsId = attrs.mds_id ? String(attrs.mds_id) : null;
     const schemaKeys = schemaProperties ? Object.keys(schemaProperties) : [];
-    const allAttrKeys = Array.from(new Set([...schemaKeys, ...Object.keys(attrs)]));
+    const allAttrKeys = Array.from(new Set([...schemaKeys, ...Object.keys(attrs)])).filter((k) => k !== "mds_id");
 
     return (
         <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end transition-opacity">
@@ -68,6 +69,12 @@ export default function RowDetailDrawer({
                     <div className="bg-gray-50 rounded-xl p-4 border border-gray-100 space-y-3">
                         <h3 className="text-[13px] font-bold uppercase tracking-wider text-gray-400">Basic Information</h3>
                         <div className="grid grid-cols-2 gap-3 text-[14px]">
+                            {mdsId ? (
+                                <div>
+                                    <span className="text-gray-500 block text-[12px]">ID (MDS)</span>
+                                    <span className="font-mono font-semibold text-gray-900">{mdsId}</span>
+                                </div>
+                            ) : null}
                             <div>
                                 <span className="text-gray-500 block text-[12px]">Code</span>
                                 <span className="font-mono font-medium text-gray-900">{value.value_code}</span>

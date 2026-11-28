@@ -94,6 +94,8 @@ interface GeoHierarchyExplorerProps {
   editable?: boolean;
   /** Also list RETIRED units. */
   includeRetired?: boolean;
+  /** Toggle including retired/inactive units. */
+  onIncludeRetiredChange?: (val: boolean) => void;
   /** Rendered inside the Geo Locations tabs: no page title, shorter height. */
   embedded?: boolean;
   /** Called after an edit to the draft (to refresh version metadata). */
@@ -114,6 +116,7 @@ export default function GeoHierarchyExplorer({
   version = "latest",
   editable = false,
   includeRetired = false,
+  onIncludeRetiredChange,
   embedded = false,
   onChanged,
   onEditCatalog,
@@ -843,11 +846,7 @@ export default function GeoHierarchyExplorer({
         getLevelLabel(getLevelById(orderedLevels, value.level_id))
       }
       deletingValueId={null}
-      footerActions={
-        addValueAction && editable ? (
-          <AddButton onClick={addValueAction.onClick} label={t("geo_add_level_value")} />
-        ) : null
-      }
+      footerActions={null}
     />
   );
 
@@ -866,7 +865,7 @@ export default function GeoHierarchyExplorer({
   return (
     <div
       className={`flex min-h-0 flex-col ${
-        embedded ? "h-[max(32rem,calc(100dvh-20rem))]" : "h-[calc(100dvh-4rem)]"
+        embedded ? "min-h-[40rem] h-[calc(100dvh-13rem)]" : "h-[calc(100dvh-4rem)]"
       }`}
     >
       <div className={`flex shrink-0 items-center justify-between gap-4 ${embedded ? "mb-3" : "mb-6"}`}>
@@ -887,15 +886,16 @@ export default function GeoHierarchyExplorer({
               <Settings size={18} />
             </button>
           )}
-          {onEditCatalog && (
-            <button
-              type="button"
-              onClick={onEditCatalog}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-2xs"
-            >
-              <Edit3 size={16} />
-              <span>{t("cat_open_draft") || "Edit catalog"}</span>
-            </button>
+          {onIncludeRetiredChange && (
+            <label className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700">
+              <input
+                type="checkbox"
+                checked={includeRetired}
+                onChange={(e) => onIncludeRetiredChange(e.target.checked)}
+                className="h-4 w-4 accent-[#f4bb1b]"
+              />
+              {t("cat_include_retired")}
+            </label>
           )}
           <SearchInput
             value={searchQuery}
@@ -911,6 +911,19 @@ export default function GeoHierarchyExplorer({
             <Settings2 size={15} />
             {editable ? t("geo_manage_levels") : t("cat_view_levels")}
           </Button>
+          {onEditCatalog && (
+            <button
+              type="button"
+              onClick={onEditCatalog}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-2xs"
+            >
+              <Edit3 size={16} />
+              <span>Edit geography</span>
+            </button>
+          )}
+          {addValueAction && editable ? (
+            <AddButton onClick={addValueAction.onClick} label={t("geo_add_level_value")} />
+          ) : null}
         </div>
       </div>
 
