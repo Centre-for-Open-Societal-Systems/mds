@@ -45,12 +45,11 @@ const ACTIONS = {
     geoPublish: "geo:publish",
 };
 
+import { isCatalogDataset } from "@/features/catalogue/classification";
+
 const datasetHref = (listId: string) => `/datasets/${encodeURIComponent(listId)}`;
 
-const isCatalogItem = (item: ListSummary) =>
-    item.table_type === "catalog" ||
-    (!item.table_type &&
-        (item.domain === "crop" || item.domain === "livestock" || item.domain === "seed" || item.domain === "catalog"));
+const isCatalogItem = (item: ListSummary) => isCatalogDataset(item);
 
 function SectionTitle({ title, href, linkLabel }: { title: string; href?: string; linkLabel?: string }) {
     return (
