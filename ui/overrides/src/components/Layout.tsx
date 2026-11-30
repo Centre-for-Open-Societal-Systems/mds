@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Link, usePathname } from "@/i18n/navigation";
 import { useAuth } from "@/context/Authcontext";
-import { Home, MapPin, Database, BookOpen, Package, History } from "lucide-react";
+import { Home, MapPin, Database, BookOpen, Package, History, RefreshCw } from "lucide-react";
 
 export default function Layout({ children }: { children: ReactNode }) {
   const t = useTranslations();
@@ -43,6 +43,13 @@ export default function Layout({ children }: { children: ReactNode }) {
       label: "Geography",
       Icon: MapPin,
       isActive: pathname === "/geo-locations" || pathname.startsWith("/geo-locations/"),
+    },
+    {
+      id: "integrations",
+      href: "/integrations",
+      label: "Integrations",
+      Icon: RefreshCw,
+      isActive: pathname === "/integrations" || pathname.startsWith("/integrations/"),
     },
     {
       id: "changes",

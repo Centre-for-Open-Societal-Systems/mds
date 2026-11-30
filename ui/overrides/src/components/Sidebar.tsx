@@ -8,6 +8,7 @@ import {
   BookOpen,
   Package,
   History,
+  RefreshCw,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -73,6 +74,13 @@ export default function Sidebar() {
       href: "/geo-locations",
       Icon: MapPin,
       isActive: pathname === "/geo-locations" || pathname.startsWith("/geo-locations/"),
+    },
+    {
+      id: "integrations",
+      label: "Integrations",
+      href: "/integrations",
+      Icon: RefreshCw,
+      isActive: pathname === "/integrations" || pathname.startsWith("/integrations/"),
     },
     {
       id: "changes",
