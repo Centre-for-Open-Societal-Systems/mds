@@ -203,6 +203,8 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                description: 'deploy: official seed (country-pack loader) image to re-publish in ECR')
         booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
                      description: 'deploy: run backup.yml first')
+        booleanParam(name: 'SYNC_ANSIBLE', defaultValue: true,
+                     description: 'deploy: copy deploy/ansible/ over the server copy (~/MDS-service/ansible) before deploying; server-only files are kept')
         booleanParam(name: 'SEED_AFTER_DEPLOY', defaultValue: false,
                      description: 'deploy: run 04-seed-catalogs (official ETH pack; unchanged lists are skipped, changed ones become DRAFTs)')
     }
@@ -330,6 +332,47 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
 ansible-playbook playbooks/backup.yml -e mds_env=${targetEnv()} \$V
 ls -1t artifacts/backups/${targetEnv()}/*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 """)
+            }
+        }
+
+        // The playbooks, templates and API hooks run from the server copy of deploy/ansible/.
+        // Without this stage, changes to them in git never reach the server.
+        // Server-only files (vault.yml, hosts.ini, .vault_pass, artifacts/, collections/) are excluded.
+        // The build log lists the server files that differ from git, and the old tree is
+        // saved in ~/MDS-service-backups before it is overwritten.
+        stage('Sync Ansible') {
+            when { expression { mode() == 'deploy' && params.SYNC_ANSIBLE != false } }
+            steps {
+                withSsh {
+                    sh '''
+                        tar -C deploy -czf - \
+                            --exclude='ansible/environments/*/vault.yml' \
+                            --exclude='ansible/inventory/group_vars/all/vault.yml' \
+                            --exclude='ansible/inventory/hosts.ini' \
+                            --exclude='ansible/.vault_pass' \
+                            --exclude='ansible/artifacts' \
+                            --exclude='ansible/collections' \
+                            ansible \
+                        | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" '
+                            set -e
+                            IN=$(mktemp -d ~/.mds-ansible-incoming.XXXXXX)
+                            trap "rm -rf $IN" EXIT
+                            tar -xzf - -C "$IN"
+                            find "$IN" -type f \( -name "*.yml" -o -name "*.j2" -o -name "*.py" -o -name "*.js" \
+                                 -o -name "*.sql" -o -name "*.cfg" -o -name "*.ini" -o -name "*.sh" \) -exec sed -i "s/\r$//" {} +
+                            mkdir -p ~/MDS-service ~/MDS-service-backups
+                            if [ -d ~/MDS-service/ansible ]; then
+                              echo "Server files that differ from git (these are replaced):"
+                              (cd "$IN/ansible" && find . -type f | sort | while read -r f; do
+                                 cmp -s "$f" ~/MDS-service/ansible/"$f" || echo "  $f"; done)
+                              B=~/MDS-service-backups/ansible-$(date -u +%Y%m%d-%H%M%S).tgz
+                              tar -czf "$B" -C ~/MDS-service --exclude=ansible/collections --exclude=ansible/artifacts ansible
+                              ls -1t ~/MDS-service-backups/ansible-*.tgz | tail -n +11 | xargs -r rm -f
+                              echo "Previous tree saved to $B"
+                            fi
+                            cp -a "$IN/ansible/." ~/MDS-service/ansible/'
+                    '''
+                }
             }
         }
 
