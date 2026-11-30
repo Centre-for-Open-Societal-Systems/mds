@@ -336,7 +336,7 @@ ls -1t artifacts/backups/${targetEnv()}/*.dump 2>/dev/null | tail -n +6 | xargs 
         stage('Ship catalog files') {
             when { expression { mode() == 'deploy' } }
             steps {
-                // SQL migrations in data/ go to catalog-scripts/ for manual runs; nothing runs them automatically.
+                // data/ (extension SQL) goes to catalog-scripts/data/; 04-seed-catalogs.yml applies it after the pack load.
                 // The sidebar is baked into the UI image, so it is not shipped as a hook.
                 withSsh {
                     sh '''
