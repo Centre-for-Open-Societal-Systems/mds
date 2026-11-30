@@ -20,10 +20,14 @@ RUN apk add --no-cache git \
 
 FROM base AS builder
 COPY --from=source /src/master-data-ui/package.json /src/master-data-ui/package-lock.json ./
-RUN npm ci --no-audit --no-fund --loglevel=error
+# @fontsource/roboto replaces next/font/google (see docker/self-host-fonts.mjs),
+# so the build fetches nothing from Google Fonts.
+RUN npm ci --no-audit --no-fund --loglevel=error  && npm install --no-save --no-audit --no-fund --loglevel=error @fontsource/roboto@5.3.0
 COPY --from=source /src/master-data-ui/ ./
 COPY ui/overrides/ ./
 RUN rm -f .gitkeep
+COPY docker/self-host-fonts.mjs /tmp/
+RUN node /tmp/self-host-fonts.mjs
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
