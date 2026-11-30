@@ -1,3 +1,7 @@
-# Only the sidebar hook is copied into an image; keep the build context small.
-*
-!customize_sidebar.js
+.git
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+**/.env
+mds-upstream
