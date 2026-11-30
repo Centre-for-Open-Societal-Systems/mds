@@ -8,9 +8,9 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 - **UI Component Overlay (`ui/overrides/`)**: Custom Next.js components replace default upstream views at build time via `docker/ui.Dockerfile`.
 - **Catalog vs. Lookup Differentiation (`sitecustomize.py`)**: Adds `table_type` support (`catalog` vs `lookup`) directly to `master-data-api` via runtime Python hooks.
-- **Certification Lifecycle**: Adds `certification_status` (`Certified` / `Uncertified`) across all 13 Master Catalogs. Existing baseline data defaults to `Certified`; new entries default to `Uncertified`.
+- **Certification Lifecycle**: Adds `certification_status` (`Certified` / `Uncertified`) to the 4 master catalogs. Existing baseline data defaults to `Certified`; new entries default to `Uncertified`.
 - **Clean Navigation**:
-  - Dedicated views for **All Catalogs** (13) and **All Lookups** (10).
+  - Dedicated views for **All Catalogs** and **All Lookups** (classified by `table_type`).
   - Breadcrumb back-navigation preserving active filters (`/datasets?type=catalog` vs `/datasets?type=lookup`).
   - Top-only pagination controls (bottom pagination removed).
   - Expanded entry drawer with bottom-only **Edit catalog** modal trigger.
@@ -18,33 +18,32 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 ---
 
-## Summary of Catalogs & Lookups (23 Total)
+## Catalogs & Lookups
 
-| # | Dataset Code | Display Title | Type | Status |
-|---|---|---|---|---|
-| 01 | `CROP_CATALOG` | Crop Catalog | **Catalog** | Certified |
-| 02 | `CROP_CATEGORY_CATALOG` | Crop Category Catalog | **Catalog** | Certified |
-| 03 | `CROP_VARIETY_CATALOG` | Crop Variety Catalog | **Catalog** | Certified |
-| 04 | `ECOLOGICAL_ZONE_CATALOG` | Ecological Zone Catalog | **Catalog** | Certified |
-| 05 | `INPUT_CATALOG` | Agricultural Inputs Catalog | **Catalog** | Certified |
-| 06 | `SEED_CATALOG` | Seed Catalog | **Catalog** | Certified |
-| 07 | `SEED_DEMAND_SUMMARY_CATALOG` | Seed Demand Summary Catalog | **Catalog** | Certified |
-| 08 | `SEED_DEMAND_TREND_CATALOG` | Seed Demand Trend Catalog | **Catalog** | Certified |
-| 09 | `SEED_DEMAND_BY_CROP_CATALOG` | Seed Demand by Crop Catalog | **Catalog** | Certified |
-| 10 | `LIVESTOCK_CATALOG` | Livestock Catalog | **Catalog** | Certified |
-| 11 | `LIVESTOCK_BREED_CATALOG` | Livestock Breed Catalog | **Catalog** | Certified |
-| 12 | `LIVESTOCK_POPULATION_CATALOG` | Livestock Population Catalog | **Catalog** | Certified |
-| 13 | `LIVESTOCK_REGISTRY_ENTRY_CATALOG` | Livestock Registry Entry Catalog | **Catalog** | Certified |
-| 14 | `ADMIN_COUNTRIES_CATALOG` | Countries Catalog (ETH) | **Lookup** | Standard |
-| 15 | `ADMIN_REGIONS_CATALOG` | Administrative Regions Catalog | **Lookup** | Standard |
-| 16 | `ADMIN_ZONES_CATALOG` | Administrative Zones Catalog | **Lookup** | Standard |
-| 17 | `ADMIN_WOREDAS_CATALOG` | Administrative Woredas Catalog | **Lookup** | Standard |
-| 18 | `ADMIN_KEBELES_CATALOG` | Administrative Kebeles Catalog | **Lookup** | Standard |
-| 19 | `LIVESTOCK_BODY_CONDITION_CATALOG` | Livestock Body Condition Catalog | **Lookup** | Standard |
-| 20 | `LIVESTOCK_GENDER_CATALOG` | Livestock Gender Catalog | **Lookup** | Standard |
-| 21 | `LIVESTOCK_LOCATION_TYPE_CATALOG` | Livestock Location Type Catalog | **Lookup** | Standard |
-| 22 | `LIVESTOCK_PRODUCTION_TYPE_CATALOG` | Livestock Production Type Catalog | **Lookup** | Standard |
-| 23 | `LIVESTOCK_RECORD_STATUS_CATALOG` | Livestock Record Status Catalog | **Lookup** | Standard |
+The reference data comes from the official OpenG2P **ETH country pack** (geography, core code
+lists, `agriculture` theme). This extension does not create its own copies of those lists: it
+extends the ETH lists in place with `data/migrate_coss_extensions_to_eth.sql`. It also adds one
+list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`).
+
+**Catalogs** (`table_type = 'catalog'`, carry `certification_status`):
+
+| Dataset Code | Display Title | Source |
+|---|---|---|
+| `CROP_COMMODITY` | Crop Commodity | ETH pack + Ethio-Seed / MoA enrichment (129 `es_code`s) |
+| `SEED_VARIETY` | Seed Variety | ETH pack + Ethio-Seed category, release date, source, inspection defaults |
+| `LIVESTOCK_BREED` | Livestock Breed | ETH pack + MoA National Livestock Standard / ET-LITS |
+| `INPUT_CATALOG` | Agricultural Inputs Catalog | `seed_input_catalog.sql` (COSS-only) |
+
+**Lookups** (`table_type = 'lookup'`): every other list. Those the extension enriches are
+`CROP_CATEGORY`, `AGRO_ECOLOGICAL_ZONE`, `SEED_TYPE` (national demand summary and trend),
+`LIVESTOCK_SPECIES` (census totals 2011–2022), `LIVESTOCK_BREED_NAME`,
+`LIVESTOCK_BODY_CONDITION` and `LIVESTOCK_PRODUCTION_TYPE`.
+
+**Geography** is not a list. Regions, zones and woredas live in the native geography tables
+(`g2p_geo_version_units`, `g2p_geo_level_values`) and are shown under **Geography**.
+
+> Older databases may still hold the earlier client-script lists (`CROP_CATALOG`, `SEED_CATALOG`,
+> `LIVESTOCK_CATALOG`, `ADMIN_*_CATALOG`, …). Remove them with `data/cleanup_coss_local_catalogs.sql`.
 
 ---
 
@@ -87,14 +86,14 @@ Verify containers are running:
 docker compose ps
 ```
 
-### 5. Seed Database & Synchronize Catalogs
-Populate all 23 client catalogs, schemas, and certification badges into PostgreSQL:
+### 5. Seed Database & Apply the COSS Extensions
+1. Load the ETH country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`, `--pack .../packs/ETH --load geo,codelists --domains agriculture`).
+2. Apply the extensions. Both files are idempotent and safe to re-run:
 
 ```bash
-# Execute synchronization inside the API container:
-docker exec -i coss-mds-api python3 < sync_client_catalogs.py
+docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/seed_input_catalog.sql
+docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/migrate_coss_extensions_to_eth.sql
 ```
-*(Alternatively, run locally with `python3 sync_client_catalogs.py` if python3 and psycopg2 are installed on your host).*
 
 ### 6. Access the Application
 Open your browser:
@@ -166,10 +165,8 @@ docker compose up -d --build
 ```
 
 ### 5. Run Database Migration & Catalog Seeding
-Run the synchronization script against the production database:
-```bash
-docker exec -i coss-mds-api python3 < sync_client_catalogs.py
-```
+Load the ETH pack, then apply `data/seed_input_catalog.sql` and `data/migrate_coss_extensions_to_eth.sql` as in Quick Start step 5.
+For Kubernetes deployments, see `deploy/ansible/files/catalog-scripts/README.md`.
 
 ### 6. Reverse Proxy & SSL Configuration (Nginx Example)
 In production, place Nginx or Caddy in front of the application to provide HTTPS/SSL termination.
@@ -226,10 +223,9 @@ All customized UI code lives in `ui/overrides/`:
   ```
 
 ### Adding New Catalogs or Lookups
-To add a new catalog or lookup:
-1. Define the SQL file in `data/<domain>/`.
-2. Add its schema and metadata to `sync_client_catalogs.py` (specifying `table_type: "catalog"` or `"lookup"`).
-3. Re-run `docker exec -i coss-mds-api python3 < sync_client_catalogs.py`.
+- **Extending an ETH pack list** (new fields, enrichment): add the schema change and value updates to `data/migrate_coss_extensions_to_eth.sql`. Keep the change idempotent and target the ETH list id (e.g. `CROP_COMMODITY`, never a new `*_CATALOG` copy).
+- **A list the ETH pack does not have**: add a standalone idempotent seed file like `data/seed_input_catalog.sql`. Set `table_type` to `catalog` or `lookup`, and add its prefix to `g2p_mds_prefix_for_list` if it needs `mds_id`s.
+- Re-run the SQL file against the database (Quick Start step 5).
 
 ### Geography Boundaries (MinIO & GeoJSON)
 Under **Geography → Boundaries**:
@@ -254,5 +250,5 @@ Under **Geography → Boundaries**:
   ```bash
   docker compose down -v
   docker compose up -d
-  docker exec -i coss-mds-api python3 < sync_client_catalogs.py
+  # then reload the ETH pack and re-apply the SQL files (Quick Start step 5)
   ```

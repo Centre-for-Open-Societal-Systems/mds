@@ -32,6 +32,7 @@ import hmac
 import json
 import os
 import sys
+from typing import Any, Dict, Optional
 
 # Propagate MASTER_DATA_API_DB_* to COMMON_DB_* so openg2p_fastapi_common uses the correct DB host
 for k, v in list(os.environ.items()):
@@ -213,18 +214,25 @@ if os.environ.get("MDS_STANDALONE_AUTH", "").lower() == "true":
     except Exception as exc:  # never block start-up; the API then simply enforces auth
         print(f"[{_mode}] auth hooks NOT applied: {exc!r}", file=sys.stderr)
 
-# Patch catalogue_common.validate_value_attributes to strip optional null values before schema check
+# Patch catalogue_common.validate_value_attributes to strip optional null values and
+# undeclared extension attributes (mds_id, certification_status) before schema check
 try:
     import openg2p_gen2_master_data.services.catalogue_common as cc
     _orig_validate = cc.validate_value_attributes
 
     def _clean_and_validate(schema, value_code, attributes):
         if attributes:
+            props = (schema or {}).get("properties") or {}
             required = set((schema or {}).get("required") or [])
             cleaned = {}
             for k, v in attributes.items():
+                # mds_id and certification_status are extension fields: when a list uses
+                # a strict upstream schema (additionalProperties: false) without declaring
+                # them, skip them during validation while preserving stored attributes.
+                if k in ("mds_id", "certification_status") and k not in props:
+                    continue
                 if v is None:
-                    prop = (schema or {}).get("properties", {}).get(k, {})
+                    prop = props.get(k, {})
                     p_type = prop.get("type")
                     if p_type == "null" or (isinstance(p_type, list) and "null" in p_type) or k in required:
                         cleaned[k] = v
@@ -234,35 +242,161 @@ try:
         return _orig_validate(schema, value_code, attributes)
 
     cc.validate_value_attributes = _clean_and_validate
+    # The list service imported the function by name (services/__init__ loads it
+    # before this patch runs), so replace its reference too.
+    import openg2p_gen2_master_data.services.g2p_catalogue_list_service as _ls
+    _ls.validate_value_attributes = _clean_and_validate
     print("[standalone] Patched validate_value_attributes to clean optional null values", file=sys.stderr)
 except Exception as exc:
     print(f"[standalone] Failed to patch validate_value_attributes: {exc!r}", file=sys.stderr)
 
 
+# ---------------------------------------------------------------------------
+# Extension helpers: DB DDL + table_type + geolocation unit attributes
+# ---------------------------------------------------------------------------
+_DEFAULT_CATALOG_CODES = {
+    "CROP_COMMODITY",
+    "SEED_VARIETY",
+    "LIVESTOCK_BREED",
+    "INPUT_CATALOG",
+}
+_EXT_DDL_DONE = False
+
+_EXT_MATERIALISE_GEO_SQL = """
+CREATE OR REPLACE FUNCTION g2p_catalogue_materialise_geo() RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE v integer;
+BEGIN
+  v := g2p_catalogue_current_geo_version();
+  IF v IS NULL THEN
+    RETURN NULL;
+  END IF;
+  DELETE FROM g2p_geo_level_values;
+  DELETE FROM g2p_geo_levels;
+  INSERT INTO g2p_geo_levels (level_id, level_mnemonic, parent_level_id)
+  SELECT level_id, level_mnemonic, parent_level_id
+    FROM g2p_geo_version_levels WHERE version_no = v;
+  INSERT INTO g2p_geo_level_values (level_value_id, level_id, level_value_mnemonic, parent_level_value_id, attributes)
+  SELECT unit_id, level_id, name, parent_unit_id, attributes
+    FROM g2p_geo_version_units WHERE version_no = v AND status = 'ACTIVE';
+  INSERT INTO g2p_catalogue_state (key, int_value, updated_at)
+  VALUES ('geo.current_version_no', v, now())
+  ON CONFLICT (key) DO UPDATE SET int_value = EXCLUDED.int_value, updated_at = now();
+  PERFORM g2p_catalogue_bump_legacy_generation();
+  RETURN v;
+END $$
+"""
+
+
+def _resolve_table_type(code, raw_table_type) -> str:
+    norm = (raw_table_type or "").strip().lower()
+    if norm in ("catalog", "lookup"):
+        return norm
+    if (code or "").strip().upper() in _DEFAULT_CATALOG_CODES:
+        return "catalog"
+    return "lookup"
+
+
+def _normalise_table_type_input(raw_table_type: Optional[str]) -> Optional[str]:
+    if raw_table_type is None:
+        return None
+    norm = raw_table_type.strip().lower()
+    if not norm:
+        return None
+    if norm not in ("catalog", "lookup"):
+        from openg2p_gen2_master_data.services.catalogue_common import CatalogueError
+        raise CatalogueError("G2P-CAT-400", f"table_type must be 'catalog' or 'lookup', got {raw_table_type!r}")
+    return norm
+
+
+async def _ensure_extension_ddl(session_maker=None) -> None:
+    global _EXT_DDL_DONE
+    if _EXT_DDL_DONE:
+        return
+    try:
+        from openg2p_fastapi_common.context import dbengine
+        from sqlalchemy import text
+        eng = dbengine.get()
+        if eng is not None:
+            async with eng.begin() as conn:
+                await conn.execute(text("ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)"))
+                await conn.execute(text("ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb"))
+                await conn.execute(text("ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb"))
+                await conn.execute(text(_EXT_MATERIALISE_GEO_SQL))
+            _EXT_DDL_DONE = True
+    except Exception as exc:
+        print(f"[standalone] Lazy extension DDL skipped: {exc!r}", file=sys.stderr)
+
+
+# Patch catalogue_sql so migrate_database always maintains extension columns & geo materialisation
+try:
+    import openg2p_gen2_master_data.catalogue_sql as cat_sql
+    _orig_legacy_alter = cat_sql.legacy_alter_statements
+    _orig_catalogue_stmts = cat_sql.catalogue_statements
+
+    def _patched_legacy_alter():
+        stmts = list(_orig_legacy_alter())
+        stmts.extend([
+            "ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)",
+            "ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb",
+            "ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb",
+        ])
+        return stmts
+
+    def _patched_catalogue_stmts():
+        stmts = list(_orig_catalogue_stmts())
+        stmts.append(_EXT_MATERIALISE_GEO_SQL)
+        return stmts
+
+    cat_sql.legacy_alter_statements = _patched_legacy_alter
+    cat_sql.catalogue_statements = _patched_catalogue_stmts
+    try:
+        import openg2p_gen2_master_data.app as cat_app
+        cat_app.legacy_alter_statements = _patched_legacy_alter
+        cat_app.catalogue_statements = _patched_catalogue_stmts
+    except Exception:
+        pass
+except Exception as exc:
+    print(f"[standalone] Failed to patch catalogue_sql: {exc!r}", file=sys.stderr)
+
 
 # -------------------------------------------------------------
-# Patch table_type into G2PAttribute and G2PCatalogueListService
+# Patch table_type into G2PAttribute, Geo attributes, and services
 # -------------------------------------------------------------
 try:
-    from typing import Optional
-    from sqlalchemy import Column, String
+    from sqlalchemy import Column, String, select, update, text
+    from sqlalchemy.dialects.postgresql import JSONB
+    from pydantic import BaseModel
     from pydantic.fields import FieldInfo
     from openg2p_gen2_master_data.models.g2p_attribute import G2PAttribute
+    from openg2p_gen2_master_data.models.g2p_catalogue import G2PGeoVersionUnit
+    from openg2p_gen2_master_data.models.g2p_geo import G2PGeoLevelValue
+    import openg2p_gen2_master_data.schemas.g2p_catalogue as cat_schemas
     from openg2p_gen2_master_data.schemas.g2p_catalogue import (
         ListSummary,
         CreateListPayload,
         UpdateListPayload,
+        GeoUnit,
+        DraftUnitInput,
     )
 
     if not hasattr(G2PAttribute, "table_type"):
-        G2PAttribute.table_type = Column("table_type", String(20), default="lookup")
+        G2PAttribute.table_type = Column("table_type", String(20), nullable=True)
 
-    for cls in [ListSummary, CreateListPayload, UpdateListPayload]:
-        cls.model_fields["table_type"] = FieldInfo(annotation=Optional[str], default="lookup")
-    
-    import openg2p_gen2_master_data.schemas.g2p_catalogue as cat_schemas
-    from pydantic import BaseModel
-    for name, obj in vars(cat_schemas).items():
+    if not hasattr(G2PGeoVersionUnit, "attributes"):
+        G2PGeoVersionUnit.attributes = Column("attributes", JSONB, nullable=True)
+
+    if not hasattr(G2PGeoLevelValue, "attributes"):
+        G2PGeoLevelValue.attributes = Column("attributes", JSONB, nullable=True)
+
+    ListSummary.model_fields["table_type"] = FieldInfo(annotation=Optional[str], default="lookup")
+    CreateListPayload.model_fields["table_type"] = FieldInfo(annotation=Optional[str], default=None)
+    # Must default to None on update payloads so updating Group/other metadata never overwrites table_type.
+    UpdateListPayload.model_fields["table_type"] = FieldInfo(annotation=Optional[str], default=None)
+    GeoUnit.model_fields["attributes"] = FieldInfo(annotation=Optional[Dict[str, Any]], default=None)
+    DraftUnitInput.model_fields["attributes"] = FieldInfo(annotation=Optional[Dict[str, Any]], default=None)
+
+    for _name, obj in vars(cat_schemas).items():
         if isinstance(obj, type) and issubclass(obj, BaseModel):
             obj.__pydantic_core_schema__ = None
             try:
@@ -271,53 +405,89 @@ try:
                 pass
 
     import openg2p_gen2_master_data.services.g2p_catalogue_list_service as ls_mod
+    from openg2p_gen2_master_data.services.catalogue_common import CatalogueUnitOfWork
 
+    orig_get_list = ls_mod.G2PCatalogueListService.get_list
     orig_get_lists = ls_mod.G2PCatalogueListService.get_lists
     orig_summary = ls_mod.G2PCatalogueListService._summary
     orig_create_list = ls_mod.G2PCatalogueListService.create_list
     orig_update_list = ls_mod.G2PCatalogueListService.update_list
 
+    async def _patched_get_list(self, *args, **kwargs):
+        # Pass through untouched: upstream is get_list(self, list_code, sel: VersionSelector).
+        await _ensure_extension_ddl()
+        return await orig_get_list(self, *args, **kwargs)
+
     async def _patched_get_lists(self, include_unpublished: bool = True):
+        await _ensure_extension_ddl()
         results = await orig_get_lists(self, include_unpublished=include_unpublished)
         try:
             async with ls_mod.get_async_session_maker()() as session:
-                from sqlalchemy import select
-                stmt = select(G2PAttribute.attribute_id, G2PAttribute.table_type)
+                stmt = select(G2PAttribute.attribute_id, G2PAttribute.attribute_code, G2PAttribute.table_type)
                 rows = (await session.execute(stmt)).all()
-                type_map = {row[0]: (row[1] or "lookup") for row in rows}
+                type_map = {
+                    row[0]: _resolve_table_type(row[1] or row[0], row[2])
+                    for row in rows
+                }
                 for item in results:
-                    item.table_type = type_map.get(item.list_id, "lookup")
+                    item.table_type = type_map.get(
+                        item.list_id,
+                        _resolve_table_type(item.list_code or item.list_id, getattr(item, "table_type", None)),
+                    )
         except Exception as e:
             print(f"[sitecustomize] Failed to query table_type map: {e}", file=sys.stderr)
+            for item in results:
+                item.table_type = _resolve_table_type(item.list_code or item.list_id, getattr(item, "table_type", None))
         return results
 
     async def _patched_summary(self, session, attr):
         res = await orig_summary(self, session, attr)
-        res.table_type = getattr(attr, "table_type", None) or "lookup"
+        res.table_type = _resolve_table_type(
+            getattr(attr, "attribute_code", None) or getattr(attr, "attribute_id", None),
+            getattr(attr, "table_type", None),
+        )
         return res
 
     async def _patched_create_list(self, payload, actor):
+        await _ensure_extension_ddl()
+        fields = getattr(payload, "model_fields_set", set()) or set()
+        raw_tt = getattr(payload, "table_type", None) if "table_type" in fields else None
+        explicit_tt = _normalise_table_type_input(raw_tt)
         res, vinfo = await orig_create_list(self, payload, actor)
-        tt = getattr(payload, "table_type", None)
-        if tt:
-            try:
-                async with ls_mod.get_async_session_maker()() as session:
-                    from sqlalchemy import update
-                    stmt = update(G2PAttribute).where(G2PAttribute.attribute_id == res.list_id).values(table_type=tt)
-                    await session.execute(stmt)
-                    await session.commit()
-                res.table_type = tt
-            except Exception as e:
-                print(f"[sitecustomize] Failed to set table_type on create: {e}", file=sys.stderr)
+        final_tt = explicit_tt or _resolve_table_type(res.list_code or res.list_id, None)
+        try:
+            async with ls_mod.get_async_session_maker()() as session:
+                stmt = update(G2PAttribute).where(G2PAttribute.attribute_id == res.list_id).values(table_type=final_tt)
+                await session.execute(stmt)
+                await session.commit()
+            res.table_type = final_tt
+        except Exception as e:
+            print(f"[sitecustomize] Failed to set table_type on create: {e}", file=sys.stderr)
         return res, vinfo
 
     async def _patched_update_list(self, payload, actor):
+        await _ensure_extension_ddl()
+        fields = set(getattr(payload, "model_fields_set", set()) or set())
+        has_tt = "table_type" in fields
+        tt = _normalise_table_type_input(getattr(payload, "table_type", None)) if has_tt else None
+        other_fields = fields - {"list_code", "table_type"}
+
+        if has_tt and tt is not None and not other_fields:
+            async with CatalogueUnitOfWork(actor) as uow:
+                s = uow.session
+                attr = await self._get_list(s, payload.list_code, lock=True)
+                attr.table_type = tt
+                await s.flush()
+                await uow.log("list.updated", "list", attr.attribute_id, None, {"table_type": tt})
+                summary = await self._summary(s, attr)
+                summary.table_type = tt
+                await uow.commit()
+                return summary, None
+
         res, vinfo = await orig_update_list(self, payload, actor)
-        tt = getattr(payload, "table_type", None)
-        if tt:
+        if has_tt and tt is not None:
             try:
                 async with ls_mod.get_async_session_maker()() as session:
-                    from sqlalchemy import update
                     stmt = update(G2PAttribute).where(G2PAttribute.attribute_id == res.list_id).values(table_type=tt)
                     await session.execute(stmt)
                     await session.commit()
@@ -326,10 +496,85 @@ try:
                 print(f"[sitecustomize] Failed to set table_type on update: {e}", file=sys.stderr)
         return res, vinfo
 
+    ls_mod.G2PCatalogueListService.get_list = _patched_get_list
     ls_mod.G2PCatalogueListService.get_lists = _patched_get_lists
     ls_mod.G2PCatalogueListService._summary = _patched_summary
     ls_mod.G2PCatalogueListService.create_list = _patched_create_list
     ls_mod.G2PCatalogueListService.update_list = _patched_update_list
-    print("[standalone] Patched G2PCatalogueListService with table_type support", file=sys.stderr)
+    print("[standalone] Patched G2PCatalogueListService with independent table_type support", file=sys.stderr)
+
+    # ---- Geolocation unit attributes extension ----
+    import openg2p_gen2_master_data.services.g2p_catalogue_geo_service as gs_mod
+
+    _orig_geo_unit_fn = gs_mod._unit
+    _orig_geo_get_versions = gs_mod.G2PCatalogueGeoService.get_geo_versions
+    _orig_geo_get_levels = gs_mod.G2PCatalogueGeoService.get_geo_levels
+    _orig_geo_get_units = gs_mod.G2PCatalogueGeoService.get_geo_units
+    _orig_geo_get_unit = gs_mod.G2PCatalogueGeoService.get_geo_unit
+    _orig_geo_create_draft = gs_mod.G2PCatalogueGeoService._create_draft
+    _orig_geo_upsert_units = gs_mod.G2PCatalogueGeoService._upsert_units
+
+    def _patched_geo_unit_fn(u):
+        unit = _orig_geo_unit_fn(u)
+        unit.attributes = getattr(u, "attributes", None)
+        return unit
+
+    async def _patched_geo_get_versions(self):
+        await _ensure_extension_ddl()
+        return await _orig_geo_get_versions(self)
+
+    async def _patched_geo_get_levels(self, *args, **kwargs):
+        await _ensure_extension_ddl()
+        return await _orig_geo_get_levels(self, *args, **kwargs)
+
+    async def _patched_geo_get_units(self, *args, **kwargs):
+        await _ensure_extension_ddl()
+        return await _orig_geo_get_units(self, *args, **kwargs)
+
+    async def _patched_geo_get_unit(self, *args, **kwargs):
+        await _ensure_extension_ddl()
+        return await _orig_geo_get_unit(self, *args, **kwargs)
+
+    async def _patched_geo_create_draft(self, uow, *, base_version="latest", copy_from_version=None, change_note=None, effective_from=None, owner_org=None):
+        await _ensure_extension_ddl()
+        draft = await _orig_geo_create_draft(
+            self,
+            uow,
+            base_version=base_version,
+            copy_from_version=copy_from_version,
+            change_note=change_note,
+            effective_from=effective_from,
+            owner_org=owner_org,
+        )
+        src_ver = copy_from_version if copy_from_version is not None else draft.base_version_no
+        if src_ver is not None:
+            await uow.session.execute(
+                text(
+                    "UPDATE g2p_geo_version_units d SET attributes = s.attributes "
+                    "FROM g2p_geo_version_units s "
+                    "WHERE d.version_no = :dst AND s.version_no = :src AND d.unit_id = s.unit_id AND s.attributes IS NOT NULL"
+                ),
+                {"dst": draft.version_no, "src": src_ver},
+            )
+        return draft
+
+    async def _patched_geo_upsert_units(self, s, draft, units):
+        out = await _orig_geo_upsert_units(self, s, draft, units)
+        by_uid = {(u.unit_id or "").strip(): u for u in units}
+        for row in out:
+            item = by_uid.get(row.unit_id)
+            if item is not None and "attributes" in (getattr(item, "model_fields_set", set()) or set()):
+                row.attributes = item.attributes
+        await s.flush()
+        return out
+
+    gs_mod._unit = _patched_geo_unit_fn
+    gs_mod.G2PCatalogueGeoService.get_geo_versions = _patched_geo_get_versions
+    gs_mod.G2PCatalogueGeoService.get_geo_levels = _patched_geo_get_levels
+    gs_mod.G2PCatalogueGeoService.get_geo_units = _patched_geo_get_units
+    gs_mod.G2PCatalogueGeoService.get_geo_unit = _patched_geo_get_unit
+    gs_mod.G2PCatalogueGeoService._create_draft = _patched_geo_create_draft
+    gs_mod.G2PCatalogueGeoService._upsert_units = _patched_geo_upsert_units
+    print("[standalone] Patched G2PCatalogueGeoService with attributes support", file=sys.stderr)
 except Exception as exc:
-    print(f"[standalone] Failed to patch table_type: {exc!r}", file=sys.stderr)
+    print(f"[standalone] Failed to patch extension hooks: {exc!r}", file=sys.stderr)

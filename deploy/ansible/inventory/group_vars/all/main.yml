@@ -157,6 +157,14 @@ mds_seed_load: [geo, codelists]     # add "samples" for demo people (not in prod
 mds_seed_publish_initial: true
 mds_seed_auto_publish: false
 mds_seed_owner_org: ""
+# COSS extensions applied after the pack load, in this order (idempotent SQL in data/).
+# Looked up in files/catalog-scripts/data/ (shipped by Jenkins), then the repo's data/.
+mds_seed_extensions: true
+mds_seed_extension_sql:
+  - seed_input_catalog.sql                # INPUT_CATALOG (not in the ETH pack)
+  - migrate_coss_extensions_to_eth.sql    # table_type, mds_id trigger, schemas, enrichments
+  - location_catalog/01_add_geo_unit_fields.sql   # geo unit attributes (pcode, lat/long, admin names)
+mds_seed_cleanup_legacy: false            # true: first delete old *_CATALOG lists (cleanup_coss_local_catalogs.sql)
 
 # Any other env from docker-compose.yml goes here (non-secret).
 mds_api_extra_env: {}
