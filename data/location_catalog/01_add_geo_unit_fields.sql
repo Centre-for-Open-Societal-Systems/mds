@@ -1298,22 +1298,87 @@ INSERT INTO _eth_geo_ext (level_mnemonic, pcode, prefixed_id, unit_name, attrs) 
   ('woreda', 'ET040797', 'woreda-ET040797', 'Mojo town', '{"object_id": 1557, "admin3_name": "Mojo town", "pcode": "ET040797", "admin2_name": "East Shewa", "admin2_pcode": "ET0407", "admin1_name": "Oromia", "admin1_pcode": "ET04", "admin0_name": "Ethiopia", "admin0_pcode": "ET", "source_date": "2021-12-09", "valid_on": "2021-12-14", "shape_leng": 0.321823166978, "shape_area": 0.00424614072435, "admin3_pcode": "ET040797"}'::jsonb),
   ('woreda', 'ET060405', 'woreda-ET060405', 'Mezniga', '{"object_id": 1563, "admin3_name": "Mezniga", "pcode": "ET060405", "admin2_name": "Kamashi", "admin2_pcode": "ET0604", "admin1_name": "Benishangul-Gumuz", "admin1_pcode": "ET06", "admin0_name": "Ethiopia", "admin0_pcode": "ET", "source_date": "2021-12-09", "valid_on": "2021-12-14", "shape_leng": 2.82888973357, "shape_area": 0.138577725688, "admin3_pcode": "ET060405"}'::jsonb);
 
+-- Region (level 'region') of every unit, walking up parent_unit_id within its version.
+CREATE TEMP TABLE _unit_region ON COMMIT DROP AS
+WITH RECURSIVE anc AS (
+    SELECT u.version_no, u.unit_id, u.unit_id AS cur_id, u.parent_unit_id AS cur_parent,
+           lower(gl.level_mnemonic) AS cur_level, 0 AS depth
+    FROM g2p_geo_version_units u
+    JOIN g2p_geo_version_levels gl ON gl.version_no = u.version_no AND gl.level_id = u.level_id
+  UNION ALL
+    SELECT a.version_no, a.unit_id, p.unit_id, p.parent_unit_id, lower(pl.level_mnemonic), a.depth + 1
+    FROM anc a
+    JOIN g2p_geo_version_units p ON p.version_no = a.version_no AND p.unit_id = a.cur_parent
+    JOIN g2p_geo_version_levels pl ON pl.version_no = p.version_no AND pl.level_id = p.level_id
+    WHERE a.cur_level <> 'region' AND a.depth < 10
+)
+SELECT a.version_no, a.unit_id, r.name AS region_name,
+       regexp_replace(r.unit_id, '^region-', '') AS region_pcode
+FROM anc a
+JOIN g2p_geo_version_units r ON r.version_no = a.version_no AND r.unit_id = a.cur_id
+WHERE a.cur_level = 'region';
+CREATE INDEX ON _unit_region (version_no, unit_id);
+ANALYZE _unit_region;
+ANALYZE _eth_geo_ext;
+
+-- Shapefile keys this script writes; removed again when an earlier run matched the wrong region.
+CREATE TEMP TABLE _geo_shape_keys ON COMMIT DROP AS
+SELECT ARRAY['object_id', 'pcode', 'admin0_name', 'admin0_pcode', 'admin1_name', 'admin1_pcode',
+             'admin2_name', 'admin2_pcode', 'admin3_name', 'admin3_pcode', 'ref_name', 'alt_name',
+             'alt_name_1', 'lat', 'long', 'shape_leng', 'shape_area', 'source_date', 'valid_on',
+             'valid_to'] AS keys;
+
+-- 0. Repair: earlier versions of this script matched by name across regions (e.g. Sidama's
+--    Central/Eastern/Southern zones got Tigray's). Strip shapefile fields from any unit whose
+--    shapefile P-code is not its own and whose shapefile region (name and code) differs from
+--    its real region.
+UPDATE g2p_geo_version_units u
+SET attributes = NULLIF(u.attributes - (SELECT keys FROM _geo_shape_keys), '{}'::jsonb)
+FROM _unit_region ur
+WHERE ur.version_no = u.version_no AND ur.unit_id = u.unit_id
+  AND u.attributes ? 'object_id'
+  AND u.attributes ? 'admin1_name'
+  AND COALESCE(u.attributes->>'pcode', '') <> regexp_replace(u.unit_id, '^(country|region|zone|woreda)-', '')
+  AND lower(trim(u.attributes->>'admin1_name')) <> lower(trim(ur.region_name))
+  AND COALESCE(u.attributes->>'admin1_pcode', '') <> ur.region_pcode;
+
 -- 1. Direct P-code match (region-ET01 or ET01)
 UPDATE g2p_geo_version_units u
 SET attributes = COALESCE(u.attributes, '{}'::jsonb) || e.attrs
 FROM _eth_geo_ext e
 WHERE u.unit_id = e.prefixed_id OR u.unit_id = e.pcode;
 
--- 2. Name fallback match within the same level_mnemonic
+-- 2. Name fallback within the same level AND the same region (shapefile admin1_name or
+--    admin1_pcode equals the unit's region name or code; names differ in spelling between
+--    sources, e.g. "South Ethiopia" / "South Ethiopian"). Units with no same-region match get the baseline in step 3 only.
+--    When several shapefile rows qualify (e.g. two "Sululta" woredas), prefer the one whose
+--    admin2_name is the unit's parent, then the lowest P-code, so the result is deterministic.
+-- 2a. Units still without shapefile data whose name matches a shapefile row of the same level.
+CREATE TEMP TABLE _name_cand ON COMMIT DROP AS
+SELECT u.version_no, u.unit_id, u.parent_unit_id, e.pcode AS src_pcode, e.attrs
+FROM g2p_geo_version_units u
+JOIN g2p_geo_version_levels gl ON gl.version_no = u.version_no AND gl.level_id = u.level_id
+JOIN _eth_geo_ext e ON lower(gl.level_mnemonic) = lower(e.level_mnemonic)
+                   AND lower(trim(u.name)) = lower(trim(e.unit_name))
+WHERE (u.attributes IS NULL OR NOT (u.attributes ? 'object_id'))
+  AND u.unit_id NOT IN (SELECT prefixed_id FROM _eth_geo_ext UNION SELECT pcode FROM _eth_geo_ext);
+
+-- 2b. Keep only same-region candidates, pick one per unit, apply.
+WITH cand AS (
+    SELECT DISTINCT ON (n.version_no, n.unit_id) n.version_no, n.unit_id, n.attrs
+    FROM _name_cand n
+    JOIN _unit_region ur ON ur.version_no = n.version_no AND ur.unit_id = n.unit_id
+    LEFT JOIN g2p_geo_version_units p ON p.version_no = n.version_no AND p.unit_id = n.parent_unit_id
+    WHERE lower(trim(n.attrs->>'admin1_name')) = lower(trim(ur.region_name))
+       OR n.attrs->>'admin1_pcode' = ur.region_pcode
+    ORDER BY n.version_no, n.unit_id,
+             (lower(trim(n.attrs->>'admin2_name')) = lower(trim(p.name))) DESC NULLS LAST,
+             n.src_pcode
+)
 UPDATE g2p_geo_version_units u
-SET attributes = COALESCE(u.attributes, '{}'::jsonb) || e.attrs
-FROM _eth_geo_ext e, g2p_geo_version_levels gl
-WHERE gl.version_no = u.version_no
-  AND gl.level_id = u.level_id
-  AND lower(gl.level_mnemonic) = lower(e.level_mnemonic)
-  AND lower(trim(u.name)) = lower(trim(e.unit_name))
-  AND (u.attributes IS NULL OR NOT (u.attributes ? 'object_id'))
-  AND NOT EXISTS (SELECT 1 FROM _eth_geo_ext e2 WHERE e2.prefixed_id = u.unit_id OR e2.pcode = u.unit_id);
+SET attributes = COALESCE(u.attributes, '{}'::jsonb) || c.attrs
+FROM cand c
+WHERE u.version_no = c.version_no AND u.unit_id = c.unit_id;
 
 -- 3. Baseline country & P-code attributes for any unit without shapefile match
 UPDATE g2p_geo_version_units u
