@@ -216,6 +216,7 @@ export interface GeoUnit {
     name: string;
     name_i18n?: I18nLabels | null;
     parent_unit_id?: string | null;
+    attributes?: Record<string, unknown> | null;
     status: ItemStatus;
     valid_from?: string | null;
     valid_to?: string | null;

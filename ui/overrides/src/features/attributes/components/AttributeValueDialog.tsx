@@ -9,6 +9,7 @@ import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/cat
 import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import TypedAttributeFields from "@/features/catalogue/components/TypedAttributeFields";
 import { ErrorBox, Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
+import { isCatalogDataset } from "@/features/catalogue/classification";
 import type {
     DraftValueInput,
     GetListValueResponse,
@@ -72,8 +73,11 @@ export default function AttributeValueDialog({
     const [sortOrder, setSortOrder] = useState(String(value?.sort_order ?? 0));
     const [attributes, setAttributes] = useState<Record<string, unknown>>(value?.attributes ?? {});
 
-    const isCatalog = list.table_type === "catalog" ||
-        (!list.table_type && (list.domain === "crop" || list.domain === "livestock" || list.domain === "seed" || list.domain === "catalog" || list.domain === "agriculture"));
+    const isCatalog = isCatalogDataset(list);
+    const schemaObj = (list.attribute_schema ?? null) as Record<string, unknown> | null;
+    const schemaProps = (schemaObj?.properties ?? null) as Record<string, unknown> | null;
+    const hasExplicitCert = Boolean(schemaProps && "certification_status" in schemaProps);
+    const allowsCertField = isCatalog && (!schemaObj || hasExplicitCert || schemaObj.additionalProperties !== false);
 
     const [certificationStatus, setCertificationStatus] = useState<string>(() => {
         if (value?.attributes?.certification_status) {
@@ -146,8 +150,10 @@ export default function AttributeValueDialog({
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
         delete finalAttributes.mds_id;
-        if (isCatalog) {
+        if (allowsCertField) {
             finalAttributes.certification_status = certificationStatus;
+        } else if (!hasExplicitCert) {
+            delete finalAttributes.certification_status;
         }
         const item: DraftValueInput = {
             value_code: finalCode,
@@ -241,8 +247,8 @@ export default function AttributeValueDialog({
                         </Field>
                     </div>
 
-                    {/* Certification Status (Only for Catalogs, not Lookups) */}
-                    {isCatalog ? (
+                    {/* Certification Status (Only for Catalogs whose schema allows it) */}
+                    {allowsCertField ? (
                         <Field
                             label="Certification Status"
                             hint={mode === "add" ? "New entries default to Uncertified until verified" : "Select certification status"}
@@ -286,7 +292,20 @@ export default function AttributeValueDialog({
                         </div>
                     </div>
 
-                    <TypedAttributeFields schema={list.attribute_schema} value={attributes} onChange={setAttributes} />
+                    <TypedAttributeFields
+                        schema={
+                            allowsCertField && schemaProps && "certification_status" in schemaProps
+                                ? {
+                                      ...schemaObj,
+                                      properties: Object.fromEntries(
+                                          Object.entries(schemaProps).filter(([k]) => k !== "certification_status"),
+                                      ),
+                                  }
+                                : list.attribute_schema
+                        }
+                        value={attributes}
+                        onChange={setAttributes}
+                    />
                 </div>
 
                 {/* Form View: Section 3 - Localization / Translations (Collapsible) */}

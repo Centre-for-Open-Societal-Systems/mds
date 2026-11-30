@@ -144,7 +144,7 @@ How it works: `mock_iam.js` (UI sidecar) is an OIDC bridge (authorization code +
 | `livestock` | `LIVESTOCK_SPECIES_CATALOG` 5, `LIVESTOCK_BREED_CATALOG` 94, `LIVESTOCK_POPULATION` 40, `LIVESTOCK_GENDER` 4, `LIVESTOCK_PRODUCTION_TYPE` 13, `LIVESTOCK_BODY_CONDITION` 5, `LIVESTOCK_RECORD_STATUS` 6 | OAN catalogue seed data |
 | `seeds` | `CERTIFIED_SEED_CATALOG` 129, `SEED_DEMAND_SUMMARY` 1, `SEED_DEMAND_TREND` 5, `SEED_DEMAND_BY_CROP` 18 | OAN catalogue seed data |
 
-The crops/livestock/seeds lists replace the README's `import_all_catalogs.py` (which was never available). Their source is `D:\projects\Gen2\dashboard and catalog\oan_catalog_master_data_management\scripts\seed_db_sql\`. Extra fields (scientific name, Amharic name, release year, census and demand figures) and links to other lists (variety → crop, crop → category / ecological zone, breed → species, demand → seed) are in each value's `attributes`. The official pack already owns `LIVESTOCK_SPECIES` and `LIVESTOCK_BREED`, so the new lists use different ids; never reuse an official list id.
+The crops/livestock/seeds lists replace the old `import_all_catalogs.py` client script (now removed). Their source is `D:\projects\Gen2\dashboard and catalog\oan_catalog_master_data_management\scripts\seed_db_sql\`. Extra fields (scientific name, Amharic name, release year, census and demand figures) and links to other lists (variety → crop, crop → category / ecological zone, breed → species, demand → seed) are in each value's `attributes`. The official pack already owns `LIVESTOCK_SPECIES` and `LIVESTOCK_BREED`, so the new lists use different ids; never reuse an official list id.
 
 ### Operating it
 
@@ -282,7 +282,7 @@ The README describes the standalone stack but does not contain these artifacts. 
 | 5 | Env var names the API uses for DB host/port/name/user/password and MinIO | `mds_api_db_env_names`, `mds_api_minio_env_names` |
 | 6 | Any other env vars on api/ui services, **especially the UI's Master Data API URL variable**. In Kubernetes, set it to `http://mds-api:8000` for server-side calls, or `https://<api-host>` if the browser calls the API directly | `mds_api_extra_env`, `mds_ui_extra_env` (secrets → see §7.3) |
 | 7 | `mock_iam.js`, `patch_ui.js`, `patch_api.py`, `customize_sidebar.js`, `reorder_sidebar.js` | `ansible/files/mds-hooks/` |
-| 8 | `import_all_catalogs.py`, `add_geography_to_catalogs.py` | `ansible/files/catalog-scripts/` |
+| 8 | `data/seed_input_catalog.sql`, `data/migrate_coss_extensions_to_eth.sql` (shipped by Jenkins) | `ansible/files/catalog-scripts/data/` |
 
 Find the image's original start command (needed because the hooks must run **before** the app starts):
 
@@ -454,7 +454,7 @@ In `production`, preflight refuses to deploy with `CHANGE_ME`, `minioadmin` or `
 
 ```bash
 cp <compose-repo>/{mock_iam.js,patch_ui.js,patch_api.py,customize_sidebar.js,reorder_sidebar.js} files/mds-hooks/
-cp <compose-repo>/{import_all_catalogs.py,add_geography_to_catalogs.py} files/catalog-scripts/
+cp -r <compose-repo>/data files/catalog-scripts/
 ```
 
 ---
@@ -533,27 +533,28 @@ kubectl get ns develop staging
 ```bash
 ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=$MDS_ENV
 # only geography:
-ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=$MDS_ENV -e '{"mds_seed_scripts":["add_geography_to_catalogs.py"]}'
+ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=$MDS_ENV -e '{"mds_seed_load":["geo"]}'
 ```
 
-Expected counts after seeding (from the README):
+What you should see after seeding (`04-seed-catalogs.yml` prints the totals at the end):
 
-| Domain | Catalogs |
+| Domain | Lists (ETH pack ids) |
 |---|---|
-| Crop | Crop Catalog 129 · Categories 7 · Varieties 902 · Ecological Zones 3 |
-| Livestock | Species 5 · Breeds 94 · Populations 40 · Genders 4 · Production Types 13 · Body Conditions 5 · Record Statuses 6 |
-| Seed | Certified Seed 129 · Demand Summary 1 · Demand Trend 5 · Demand by Crop 18 |
-| Geography | Regions 14 · Zones 125 · Woredas 1,359 |
+| Crop | `CROP_COMMODITY` · `CROP_CATEGORY` · `AGRO_ECOLOGICAL_ZONE` |
+| Seed | `SEED_VARIETY` · `SEED_TYPE` |
+| Livestock | `LIVESTOCK_SPECIES` · `LIVESTOCK_BREED` · `LIVESTOCK_BREED_NAME` · `LIVESTOCK_TYPE` · `LIVESTOCK_BODY_CONDITION` · `LIVESTOCK_PRODUCTION_TYPE` |
+| Inputs | `INPUT_CATALOG` (from `seed_input_catalog.sql`, not the pack) |
+| Geography | `g2p_geo_version_units` / `g2p_geo_level_values`: 1 country, 15 regions, 107 zones, 1,148 woredas |
 
-Manual equivalent:
+Then apply the COSS extensions on top of the ETH pack lists (both files are idempotent):
 
 ```bash
-POD=$(kubectl -n $MDS_ENV get pod -l app.kubernetes.io/name=mds-api -o jsonpath='{.items[0].metadata.name}')
-kubectl -n $MDS_ENV cp files/catalog-scripts/import_all_catalogs.py $POD:/tmp/import_all_catalogs.py -c api
-kubectl -n $MDS_ENV exec $POD -c api -- python /tmp/import_all_catalogs.py
+for f in seed_input_catalog.sql migrate_coss_extensions_to_eth.sql; do
+  kubectl -n $MDS_ENV exec -i mds-postgres-0 -- psql -v ON_ERROR_STOP=1 -U <user> -d <db> < files/catalog-scripts/data/$f
+done
 ```
 
-> **Take a backup before re-seeding** an environment that already has data (§13). Whether the scripts are idempotent depends on the scripts themselves.
+> **Take a backup before re-seeding** an environment that already has data (§13).
 
 ---
 

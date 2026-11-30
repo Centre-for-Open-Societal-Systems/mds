@@ -8,18 +8,13 @@ import TableSkeleton from "@/components/TableSkeleton";
 import { useCatalogueQuery } from "@/features/catalogue/api";
 import { ErrorBox, Panel, localizedLabel } from "@/features/catalogue/components/ui";
 import { useCatalogueLists } from "@/features/attributes/hooks";
+import { isCatalogDataset } from "@/features/catalogue/classification";
 import type { GetGeoLevelsResponse } from "@/features/catalogue/types";
 import { loadIntegrationConfigs } from "../storage";
 import type { IntegrationConfig } from "../types";
 import { SyncStatusBadge, formatFrequency, formatSyncDate } from "./SyncStatusBadge";
 
 const DEFAULT_PAGE_SIZE = 10;
-const ALLOWED_CATALOG_IDS = new Set([
-    "CROP_CATALOG",
-    "SEED_CATALOG",
-    "INPUT_CATALOG",
-    "LIVESTOCK_CATALOG",
-]);
 
 type TypeFilter = "all" | "catalog" | "geography";
 
@@ -49,10 +44,11 @@ export default function IntegrationsList() {
 
     const items: IntegrationTargetRow[] = useMemo(() => {
         const catalogRows: IntegrationTargetRow[] = allLists
-            .filter((item) => ALLOWED_CATALOG_IDS.has(item.list_id))
+            .filter((item) => isCatalogDataset(item))
             .map((item) => ({
-                id: item.list_id,
-                code: item.list_code || item.list_id,
+                // Use list_code as the stable external ID (e.g. "CROP_COMMODITY")
+                id: item.list_code ?? item.list_id,
+                code: item.list_code ?? item.list_id,
                 label: localizedLabel(item.display, item.display_i18n, locale) || item.list_code || item.list_id,
                 kind: "catalog",
             }));

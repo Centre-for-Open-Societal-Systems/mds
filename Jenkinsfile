@@ -336,12 +336,11 @@ ls -1t artifacts/backups/${targetEnv()}/*.dump 2>/dev/null | tail -n +6 | xargs 
         stage('Ship catalog files') {
             when { expression { mode() == 'deploy' } }
             steps {
-                // Scripts + data go to catalog-scripts/ for manual imports; nothing runs them.
+                // data/ (extension SQL) goes to catalog-scripts/data/; 04-seed-catalogs.yml applies it after the pack load.
                 // The sidebar is baked into the UI image, so it is not shipped as a hook.
                 withSsh {
                     sh '''
-                        tar -czf - import_all_catalogs.py import_input_catalog.py add_geography_to_catalogs.py \
-                                   sync_catalog_data.py parse_sql.py data \
+                        tar -czf - data \
                         | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" '
                             set -e
                             A=~/MDS-service/ansible/files/catalog-scripts

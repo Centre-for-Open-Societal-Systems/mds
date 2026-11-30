@@ -19,6 +19,7 @@ import { toast } from "react-toastify";
 import { getErrorMessage } from "@/shared/utils/errorHandler";
 import { ErrorBox, StatusBadge, localizedLabel } from "@/features/catalogue/components/ui";
 import { VisibilityBadge } from "@/features/catalogue/components/Publication";
+import { isCatalogDataset } from "@/features/catalogue/classification";
 import { themeKey, themeLabel, themesOf } from "@/features/catalogue/theme";
 import type { ListSummary } from "../types";
 
@@ -65,9 +66,7 @@ export default function AttributeListExplorer() {
     const typeParam = params.get("type");
     const activeType = typeParam === "lookup" ? "lookup" : "catalog";
 
-    const isCatalogItem = (item: ListSummary) =>
-        item.table_type === "catalog" ||
-        (!item.table_type && (item.domain === "crop" || item.domain === "livestock" || item.domain === "seed" || item.domain === "catalog"));
+    const isCatalogItem = (item: ListSummary) => isCatalogDataset(item);
 
     const typeFiltered = useMemo(() => {
         if (activeType === "lookup") {
