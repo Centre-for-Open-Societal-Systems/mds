@@ -37,6 +37,13 @@
 
 // No "def": script bindings, so they are visible inside the declarative stages.
 BRANCH_ENV = [develop: 'develop', staging: 'staging']
+// Upstream OpenG2P/master-data-service commit of 0.0.0-develop.130 (the UI overrides are built on it).
+// Also the fallback when params.UPSTREAM_UI_REF is null: the first build after a parameter is added.
+UPSTREAM_UI_REF_DEFAULT = '8ca7f136f38ed17f124ed77d2b697c36c72d11a0'
+
+def upstreamUiRef() {
+    return params.UPSTREAM_UI_REF ?: UPSTREAM_UI_REF_DEFAULT
+}
 HOSTS = [
     develop: [ui: 'mds-dev.oanstaging.com', api: 'mds-api-dev.oanstaging.com'],
     staging: [ui: 'mds-staging.oanstaging.com', api: 'mds-api-staging.oanstaging.com'],
@@ -220,8 +227,8 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                             error "Invalid image reference: '${img}'"
                         }
                     }
-                    if (!(params.UPSTREAM_UI_REF ==~ /^[0-9a-f]{7,40}$/)) {
-                        error "UPSTREAM_UI_REF must be a commit SHA, not '${params.UPSTREAM_UI_REF}'"
+                    if (!(upstreamUiRef() ==~ /^[0-9a-f]{7,40}$/)) {
+                        error "UPSTREAM_UI_REF must be a commit SHA, not '${upstreamUiRef()}'"
                     }
                     currentBuild.description = mode() == 'lint' ? 'lint only' : "${mode()} -> ${targetEnv()}"
                 }
@@ -255,7 +262,7 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                     script { resolveRegistry() }
                     withEnv(["TARGET=${targetEnv()}", "UPSTREAM_API=${params.UPSTREAM_API}",
                              "UPSTREAM_UI=${params.UPSTREAM_UI}", "UPSTREAM_SEED=${params.UPSTREAM_SEED}",
-                             "UPSTREAM_UI_REF=${params.UPSTREAM_UI_REF}", "OAN_PREFIX=openg2p/mds"]) {
+                             "UPSTREAM_UI_REF=${upstreamUiRef()}", "OAN_PREFIX=openg2p/mds"]) {
                         sh '''
                             set -eu
                             # Private docker config: the ECR login never touches the agent's ~/.docker.
