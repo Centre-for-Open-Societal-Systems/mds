@@ -9,9 +9,12 @@
 // A deploy:
 //   1. lints the Python/JS files and docker-compose.yml
 //   2. builds and PUSHES to Amazon ECR (<registry>/mds/<name>:<env>-<commit>-b<build>):
-//        master-data-ui       official UI image + this repo's customize_sidebar.js (docker/ui.Dockerfile)
+//        master-data-ui       upstream UI source at UPSTREAM_UI_REF + this repo's ui/overrides (docker/ui.Dockerfile)
 //        master-data-api      official API image, re-published unchanged (docker/mirror.Dockerfile)
 //        master-data-db-seed  official seed image, re-published unchanged
+//      The same images are also pushed with the OAN naming that oan-helm pins
+//      (<registry>/openg2p/mds/<name>:<first 12 characters of the commit>, used with @sha256:<digest>);
+//      the references with digests are archived as oan-images.txt.
 //   3. refreshes the "ecr-pull" secret on the cluster so it can PULL from ECR
 //      (ci/ecr-pull-secret.sh; ECR tokens last 12h, so a timer refreshes it every 6h too)
 //   4. backs up, ships the catalog scripts + data/, and runs the Ansible playbooks on
@@ -34,6 +37,13 @@
 
 // No "def": script bindings, so they are visible inside the declarative stages.
 BRANCH_ENV = [develop: 'develop', staging: 'staging']
+// Upstream OpenG2P/master-data-service commit of 0.0.0-develop.130 (the UI overrides are built on it).
+// Also the fallback when params.UPSTREAM_UI_REF is null: the first build after a parameter is added.
+UPSTREAM_UI_REF_DEFAULT = '8ca7f136f38ed17f124ed77d2b697c36c72d11a0'
+
+def upstreamUiRef() {
+    return params.UPSTREAM_UI_REF ?: UPSTREAM_UI_REF_DEFAULT
+}
 HOSTS = [
     develop: [ui: 'mds-dev.oanstaging.com', api: 'mds-api-dev.oanstaging.com'],
     staging: [ui: 'mds-staging.oanstaging.com', api: 'mds-api-staging.oanstaging.com'],
@@ -181,11 +191,15 @@ deploy   = lint, build + push images to ECR, backup, deploy from ECR, verify, sm
 verify   = verify.yml + smoke test
 backup   = backup.yml (in-cluster job + pg_dump kept on the server, newest 5)
 rollback = kubectl rollout undo of mds-api and mds-ui''')
-        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:develop', trim: true,
+        // Upstream OpenG2P master-data-service 0.0.0-develop.130. Move these together: the UI overrides
+        // are built on UPSTREAM_UI_REF and call the API of the same version.
+        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:0.0.0-develop.130', trim: true,
                description: 'deploy: official API image to re-publish in ECR')
-        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:develop', trim: true,
-               description: 'deploy: official UI image the sidebar is applied to')
-        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:develop', trim: true,
+        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:0.0.0-develop.130', trim: true,
+               description: 'deploy: official UI image of the same version (recorded as the base name only)')
+        string(name: 'UPSTREAM_UI_REF', defaultValue: '8ca7f136f38ed17f124ed77d2b697c36c72d11a0', trim: true,
+               description: 'deploy: OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (develop.130)')
+        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:0.0.0-develop.130', trim: true,
                description: 'deploy: official seed (country-pack loader) image to re-publish in ECR')
         booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
                      description: 'deploy: run backup.yml first')
@@ -213,6 +227,9 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                             error "Invalid image reference: '${img}'"
                         }
                     }
+                    if (!(upstreamUiRef() ==~ /^[0-9a-f]{7,40}$/)) {
+                        error "UPSTREAM_UI_REF must be a commit SHA, not '${upstreamUiRef()}'"
+                    }
                     currentBuild.description = mode() == 'lint' ? 'lint only' : "${mode()} -> ${targetEnv()}"
                 }
                 sh '''
@@ -238,12 +255,14 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
             steps {
                 script {
                     env.IMAGE_TAG = "${targetEnv()}-${env.GIT_COMMIT.take(8)}-b${env.BUILD_NUMBER}"
+                    env.OAN_TAG = env.GIT_COMMIT.take(12)
                     currentBuild.description = "deploy -> ${targetEnv()} (${env.IMAGE_TAG})"
                 }
                 withAws {
                     script { resolveRegistry() }
                     withEnv(["TARGET=${targetEnv()}", "UPSTREAM_API=${params.UPSTREAM_API}",
-                             "UPSTREAM_UI=${params.UPSTREAM_UI}", "UPSTREAM_SEED=${params.UPSTREAM_SEED}"]) {
+                             "UPSTREAM_UI=${params.UPSTREAM_UI}", "UPSTREAM_SEED=${params.UPSTREAM_SEED}",
+                             "UPSTREAM_UI_REF=${upstreamUiRef()}", "OAN_PREFIX=openg2p/mds"]) {
                         sh '''
                             set -eu
                             # Private docker config: the ECR login never touches the agent's ~/.docker.
@@ -252,28 +271,37 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                             aws ecr get-login-password --region "$AWS_REGION" \
                               | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
-                            for repo in master-data-api master-data-ui master-data-db-seed; do
-                              if ! aws ecr describe-repositories --region "$AWS_REGION" \
-                                     --repository-names "$ECR_PREFIX/$repo" >/dev/null 2>&1; then
-                                aws ecr create-repository --region "$AWS_REGION" --repository-name "$ECR_PREFIX/$repo" \
-                                  --image-scanning-configuration scanOnPush=true >/dev/null
-                                aws ecr put-lifecycle-policy --region "$AWS_REGION" --repository-name "$ECR_PREFIX/$repo" \
-                                  --lifecycle-policy-text '{"rules":[{"rulePriority":1,"description":"keep the newest 30 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}' >/dev/null
-                                echo "created ECR repository $ECR_PREFIX/$repo"
-                              fi
+                            for name in master-data-api master-data-ui master-data-db-seed; do
+                              for repo in "$ECR_PREFIX/$name" "$OAN_PREFIX/$name"; do
+                                if ! aws ecr describe-repositories --region "$AWS_REGION" \
+                                       --repository-names "$repo" >/dev/null 2>&1; then
+                                  aws ecr create-repository --region "$AWS_REGION" --repository-name "$repo" \
+                                    --image-scanning-configuration scanOnPush=true >/dev/null
+                                  aws ecr put-lifecycle-policy --region "$AWS_REGION" --repository-name "$repo" \
+                                    --lifecycle-policy-text '{"rules":[{"rulePriority":1,"description":"keep the newest 30 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}' >/dev/null
+                                  echo "created ECR repository $repo"
+                                fi
+                              done
                             done
+                            : > oan-images.txt
 
                             # build <repo> <dockerfile> <upstream image>
                             build() {
                               ref="$ECR_REGISTRY/$ECR_PREFIX/$1"
+                              oan="$ECR_REGISTRY/$OAN_PREFIX/$1"
                               docker build --pull -f "$2" --build-arg BASE_IMAGE="$3" \
+                                --build-arg BASE_IMAGE_VERSION="$UPSTREAM_UI_REF" \
                                 --label org.opencontainers.image.source="$GIT_URL" \
                                 --label org.opencontainers.image.revision="$GIT_COMMIT" \
                                 --label org.opencontainers.image.base.name="$3" \
-                                -t "$ref:$IMAGE_TAG" -t "$ref:$TARGET-latest" .
+                                -t "$ref:$IMAGE_TAG" -t "$ref:$TARGET-latest" -t "$oan:$OAN_TAG" .
                               docker push "$ref:$IMAGE_TAG"
                               docker push "$ref:$TARGET-latest"
-                              docker rmi "$ref:$IMAGE_TAG" "$ref:$TARGET-latest" >/dev/null || true
+                              docker push "$oan:$OAN_TAG"
+                              digest=$(aws ecr describe-images --region "$AWS_REGION" --repository-name "$OAN_PREFIX/$1" \
+                                         --image-ids imageTag="$OAN_TAG" --query 'imageDetails[0].imageDigest' --output text)
+                              echo "$oan:$OAN_TAG@$digest" | tee -a oan-images.txt
+                              docker rmi "$ref:$IMAGE_TAG" "$ref:$TARGET-latest" "$oan:$OAN_TAG" >/dev/null || true
                             }
                             build master-data-api     docker/mirror.Dockerfile "$UPSTREAM_API"
                             build master-data-ui      docker/ui.Dockerfile     "$UPSTREAM_UI"
@@ -284,6 +312,7 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                         '''
                     }
                 }
+                archiveArtifacts artifacts: 'oan-images.txt', fingerprint: true
             }
         }
 
