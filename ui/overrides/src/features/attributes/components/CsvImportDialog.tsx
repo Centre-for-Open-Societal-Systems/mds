@@ -8,36 +8,15 @@ import Button from "@/components/Button";
 import { errorMessage, useCatalogueApi } from "@/features/catalogue/api";
 import { ErrorBox, Modal } from "@/features/catalogue/components/ui";
 import type { ListSummary } from "@/features/catalogue/types";
+import { planCsvImport } from "@/features/attributes/csvImport";
+import { isCatalogDataset } from "@/features/catalogue/classification";
+import { CERTIFICATION_PROPERTY } from "@/features/catalogue/certification";
 
 interface CsvImportDialogProps {
     open: boolean;
     list: ListSummary;
     onClose: () => void;
     onSuccess?: () => void;
-}
-
-function parseCSVLine(line: string): string[] {
-    const values: string[] = [];
-    let current = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"' || char === "'") {
-            if (inQuotes && line[i + 1] === char) {
-                current += char;
-                i++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (char === "," && !inQuotes) {
-            values.push(current.trim());
-            current = "";
-        } else {
-            current += char;
-        }
-    }
-    values.push(current.trim());
-    return values;
 }
 
 export default function CsvImportDialog({
@@ -77,80 +56,15 @@ export default function CsvImportDialog({
         setProgress(0);
 
         try {
-            const lines = csvText
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean);
+            const plan = planCsvImport(csvText, (list.attribute_schema ?? null) as Record<string, any> | null, {
+                isCatalog: isCatalogDataset(list),
+                certificationProperty: CERTIFICATION_PROPERTY,
+            });
+            const valuesToImport = plan.values;
 
-            if (lines.length < 2) {
-                throw new Error("CSV must have at least a header row and one data row.");
-            }
-
-            const rawHeaders = parseCSVLine(lines[0]);
-            const headers = rawHeaders.map((h) => h.toLowerCase().replace(/[^a-z0-9_]/g, "_"));
-
-            // Detect standard columns
-            const codeIdx = headers.findIndex((h) => ["value_code", "code", "id", "key"].includes(h));
-            const displayIdx = headers.findIndex((h) => ["display", "label", "name", "title"].includes(h));
-            const parentIdx = headers.findIndex((h) => ["parent_code", "parent", "parent_id"].includes(h));
-            const sortIdx = headers.findIndex((h) => ["sort_order", "sort", "order"].includes(h));
-
-            if (codeIdx === -1) {
-                throw new Error(`CSV must have a "code" or "value_code" column. Headers found: ${rawHeaders.join(", ")}`);
-            }
-
-            const schemaProps = (list.attribute_schema?.properties ?? {}) as Record<string, any>;
-
-            const valuesToImport: Array<{
-                value_code: string;
-                display?: string;
-                parent_code?: string;
-                sort_order?: number;
-                status: string;
-                attributes?: Record<string, unknown>;
-            }> = [];
-
-            for (let i = 1; i < lines.length; i++) {
-                const cols = parseCSVLine(lines[i]);
-                const code = cols[codeIdx]?.trim();
-                if (!code) continue;
-
-                const display = displayIdx !== -1 ? cols[displayIdx]?.trim() || code : code;
-                const parentCode = parentIdx !== -1 ? cols[parentIdx]?.trim() || undefined : undefined;
-                const sortOrder = sortIdx !== -1 && cols[sortIdx] ? Number(cols[sortIdx]) : i;
-
-                // Collect extra fields into attributes
-                const attributes: Record<string, unknown> = {};
-                for (let c = 0; c < cols.length; c++) {
-                    if (c === codeIdx || c === displayIdx || c === parentIdx || c === sortIdx) continue;
-                    const colHeader = rawHeaders[c] || `col_${c}`;
-                    const rawVal = cols[c]?.trim();
-                    if (rawVal === undefined || rawVal === "") continue;
-
-                    // Match schema property type if defined
-                    const schemaDef = schemaProps[colHeader];
-                    if (schemaDef?.type === "number" || schemaDef?.type === "integer") {
-                        const num = Number(rawVal);
-                        attributes[colHeader] = isNaN(num) ? rawVal : num;
-                    } else if (schemaDef?.type === "boolean") {
-                        attributes[colHeader] = rawVal.toLowerCase() === "true" || rawVal === "1";
-                    } else {
-                        attributes[colHeader] = rawVal;
-                    }
-                }
-
-                valuesToImport.push({
-                    value_code: code,
-                    display,
-                    parent_code: parentCode,
-                    sort_order: isNaN(sortOrder) ? i : sortOrder,
-                    status: "ACTIVE",
-                    attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
-                });
-            }
-
-            if (valuesToImport.length === 0) {
-                throw new Error("No valid data rows found in CSV.");
+            // A list without fields gets its schema from the CSV columns first (saved into this draft).
+            if (plan.createdSchema) {
+                await call("update_list", { list_code: list.list_id, attribute_schema: plan.createdSchema });
             }
 
             // Ingest in batches of 50
@@ -168,7 +82,11 @@ export default function CsvImportDialog({
                 setProgress(Math.round((imported / total) * 100));
             }
 
-            toast.success(`Successfully imported ${imported} entries into draft!`);
+            toast.success(
+                plan.createdSchema
+                    ? `Created fields (${plan.fields.join(", ")}) and imported ${imported} entries into the draft.`
+                    : `Successfully imported ${imported} entries into draft!`,
+            );
             onSuccess?.();
             onClose();
         } catch (e: any) {
@@ -186,7 +104,10 @@ export default function CsvImportDialog({
             <div className="space-y-5">
                 <p className="text-[14px] text-gray-600">
                     Upload a CSV file or paste CSV content below to bulk-add or update entries in this draft.
-                    Columns matching the catalog schema will be automatically assigned to entry attributes.
+                    Columns: <b>code</b> (required), <b>display</b>, optional <b>parent_code</b> / <b>sort_order</b>, then one column per field.
+                    {Object.keys(list.attribute_schema?.properties ?? {}).some((k) => k !== "certification_status" && k !== "mds_id")
+                        ? " The field columns must match this list's fields exactly."
+                        : " This list has no fields yet: the CSV's columns become its fields."}
                 </p>
 
                 {/* File Upload Box */}

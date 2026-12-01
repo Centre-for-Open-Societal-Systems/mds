@@ -227,7 +227,8 @@ if os.environ.get("MDS_STANDALONE_AUTH", "").lower() == "true":
         print(f"[{_mode}] auth hooks NOT applied: {exc!r}", file=sys.stderr)
 
 # Patch catalogue_common.validate_value_attributes to strip optional null values and
-# undeclared extension attributes (mds_id, certification_status) before schema check
+# undeclared extension attributes (mds_id, certification_status) before schema check,
+# and to compare certification_status without letter case
 try:
     import openg2p_gen2_master_data.services.catalogue_common as cc
     _orig_validate = cc.validate_value_attributes
@@ -250,6 +251,14 @@ try:
                         cleaned[k] = v
                 else:
                     cleaned[k] = v
+            # certification_status is compared without letter case: data written as
+            # "Certified" must not block a draft whose schema says "CERTIFIED" (or the reverse).
+            cert = cleaned.get("certification_status")
+            enum = (props.get("certification_status") or {}).get("enum")
+            if isinstance(cert, str) and isinstance(enum, list) and cert not in enum:
+                match = next((e for e in enum if isinstance(e, str) and e.lower() == cert.lower()), None)
+                if match is not None:
+                    cleaned["certification_status"] = match
             attributes = cleaned
         return _orig_validate(schema, value_code, attributes)
 
@@ -274,30 +283,27 @@ _DEFAULT_CATALOG_CODES = {
 }
 _EXT_DDL_DONE = False
 
-_EXT_MATERIALISE_GEO_SQL = """
-CREATE OR REPLACE FUNCTION g2p_catalogue_materialise_geo() RETURNS integer
+# Geo unit attributes reach the materialised g2p_geo_level_values through our own trigger.
+# The core function g2p_catalogue_materialise_geo() is never replaced (the API's migration keeps
+# its own definition). One statement per entry: asyncpg runs them one at a time.
+_EXT_GEO_ATTR_TRIGGER_SQL = [
+    """
+CREATE OR REPLACE FUNCTION g2p_coss_geo_level_value_attributes() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE v integer;
 BEGIN
-  v := g2p_catalogue_current_geo_version();
-  IF v IS NULL THEN
-    RETURN NULL;
+  IF NEW.attributes IS NULL THEN
+    SELECT u.attributes INTO NEW.attributes
+      FROM g2p_geo_version_units u
+     WHERE u.version_no = g2p_catalogue_current_geo_version() AND u.unit_id = NEW.level_value_id;
   END IF;
-  DELETE FROM g2p_geo_level_values;
-  DELETE FROM g2p_geo_levels;
-  INSERT INTO g2p_geo_levels (level_id, level_mnemonic, parent_level_id)
-  SELECT level_id, level_mnemonic, parent_level_id
-    FROM g2p_geo_version_levels WHERE version_no = v;
-  INSERT INTO g2p_geo_level_values (level_value_id, level_id, level_value_mnemonic, parent_level_value_id, attributes)
-  SELECT unit_id, level_id, name, parent_unit_id, attributes
-    FROM g2p_geo_version_units WHERE version_no = v AND status = 'ACTIVE';
-  INSERT INTO g2p_catalogue_state (key, int_value, updated_at)
-  VALUES ('geo.current_version_no', v, now())
-  ON CONFLICT (key) DO UPDATE SET int_value = EXCLUDED.int_value, updated_at = now();
-  PERFORM g2p_catalogue_bump_legacy_generation();
-  RETURN v;
+  RETURN NEW;
 END $$
-"""
+""",
+    "DROP TRIGGER IF EXISTS trg_g2p_coss_geo_level_value_attributes ON g2p_geo_level_values",
+    """CREATE TRIGGER trg_g2p_coss_geo_level_value_attributes
+    BEFORE INSERT ON g2p_geo_level_values
+    FOR EACH ROW EXECUTE FUNCTION g2p_coss_geo_level_value_attributes()""",
+]
 
 
 def _resolve_table_type(code, raw_table_type) -> str:
@@ -321,6 +327,77 @@ def _normalise_table_type_input(raw_table_type: Optional[str]) -> Optional[str]:
     return norm
 
 
+CERTIFICATION_VALUES = ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"]
+CERTIFICATION_PROPERTY = {
+    "type": "string",
+    "title": "Certification Status",
+    "enum": CERTIFICATION_VALUES,
+    "default": "UNCERTIFIED",
+    "description": "CERTIFIED, UNCERTIFIED or PROVISIONAL. New entries start UNCERTIFIED.",
+}
+
+
+def _with_certification(schema):
+    """The schema with a certification_status property (catalogs always carry one).
+
+    Returns the same object when it already has the property; never changes other fields.
+    """
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict) and "certification_status" in schema["properties"]:
+        return schema
+    out = dict(schema) if isinstance(schema, dict) else {"type": "object"}
+    props = dict(out.get("properties") or {}) if isinstance(out.get("properties"), dict) else {}
+    props["certification_status"] = dict(CERTIFICATION_PROPERTY)
+    out["properties"] = props
+    out.setdefault("type", "object")
+    return out
+
+
+_CERTIFY_DRAFT_VALUES_SQL = """
+UPDATE g2p_list_version_values
+SET attributes = (CASE WHEN jsonb_typeof(attributes) = 'object' THEN attributes ELSE '{}'::jsonb END)
+                 || '{"certification_status": "CERTIFIED"}'::jsonb
+WHERE list_id = :list_id AND version_no = :version_no
+  AND NOT (CASE WHEN jsonb_typeof(attributes) = 'object' THEN attributes ELSE '{}'::jsonb END ? 'certification_status')
+"""
+
+
+async def _ensure_catalog_certification(session, list_id, draft=None) -> None:
+    """Give the open DRAFT of a catalog the certification_status field.
+
+    The draft's schema gets the property, and its existing entries (system data copied from
+    the published version) that have no status become CERTIFIED. New entries added later
+    default to UNCERTIFIED (schema default; the UI sends it explicitly).
+    """
+    from sqlalchemy import text as _text
+
+    if draft is None:
+        row = (
+            await session.execute(
+                _text(
+                    "SELECT version_no, attribute_schema FROM g2p_list_versions "
+                    "WHERE list_id = :l AND status = 'DRAFT'"
+                ),
+                {"l": list_id},
+            )
+        ).first()
+        if row is None:
+            return
+        version_no, schema = row[0], row[1]
+        new_schema = _with_certification(schema)
+        if new_schema is not schema:
+            await session.execute(
+                _text("UPDATE g2p_list_versions SET attribute_schema = CAST(:s AS jsonb) WHERE list_id = :l AND version_no = :v"),
+                {"s": json.dumps(new_schema), "l": list_id, "v": version_no},
+            )
+    else:
+        version_no = draft.version_no
+        new_schema = _with_certification(draft.attribute_schema)
+        if new_schema is not draft.attribute_schema:
+            draft.attribute_schema = new_schema
+            await session.flush()
+    await session.execute(_text(_CERTIFY_DRAFT_VALUES_SQL), {"list_id": list_id, "version_no": version_no})
+
+
 async def _ensure_extension_ddl(session_maker=None) -> None:
     global _EXT_DDL_DONE
     if _EXT_DDL_DONE:
@@ -334,13 +411,15 @@ async def _ensure_extension_ddl(session_maker=None) -> None:
                 await conn.execute(text("ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)"))
                 await conn.execute(text("ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb"))
                 await conn.execute(text("ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb"))
-                await conn.execute(text(_EXT_MATERIALISE_GEO_SQL))
+                for stmt in _EXT_GEO_ATTR_TRIGGER_SQL:
+                    await conn.execute(text(stmt))
             _EXT_DDL_DONE = True
     except Exception as exc:
         print(f"[standalone] Lazy extension DDL skipped: {exc!r}", file=sys.stderr)
 
 
-# Patch catalogue_sql so migrate_database always maintains extension columns & geo materialisation
+# Patch catalogue_sql so migrate_database always adds the extension columns and the geo attributes trigger
+# (appended after the core statements; no core statement is changed)
 try:
     import openg2p_gen2_master_data.catalogue_sql as cat_sql
     _orig_legacy_alter = cat_sql.legacy_alter_statements
@@ -357,7 +436,7 @@ try:
 
     def _patched_catalogue_stmts():
         stmts = list(_orig_catalogue_stmts())
-        stmts.append(_EXT_MATERIALISE_GEO_SQL)
+        stmts.extend(_EXT_GEO_ATTR_TRIGGER_SQL)
         return stmts
 
     cat_sql.legacy_alter_statements = _patched_legacy_alter
@@ -424,6 +503,36 @@ try:
     orig_summary = ls_mod.G2PCatalogueListService._summary
     orig_create_list = ls_mod.G2PCatalogueListService.create_list
     orig_update_list = ls_mod.G2PCatalogueListService.update_list
+    orig_create_draft = ls_mod.G2PCatalogueListService._create_draft
+    orig_apply_draft_meta = ls_mod.G2PCatalogueListService._apply_draft_meta
+
+    def _attr_is_catalog(attr) -> bool:
+        return _resolve_table_type(
+            getattr(attr, "attribute_code", None) or getattr(attr, "attribute_id", None),
+            getattr(attr, "table_type", None),
+        ) == "catalog"
+
+    async def _certify_open_draft(list_id) -> None:
+        try:
+            async with ls_mod.get_async_session_maker()() as session:
+                await _ensure_catalog_certification(session, list_id)
+                await session.commit()
+        except Exception as e:
+            print(f"[sitecustomize] Failed to add certification_status to {list_id}: {e!r}", file=sys.stderr)
+
+    async def _patched_create_draft(self, uow, attr, **kwargs):
+        # Every new draft (create_list, create_list_draft, first edit of a published list).
+        draft = await orig_create_draft(self, uow, attr, **kwargs)
+        if _attr_is_catalog(attr):
+            await _ensure_catalog_certification(uow.session, attr.attribute_id, draft)
+        return draft
+
+    async def _patched_apply_draft_meta(self, s, attr, draft, payload, fields):
+        # A schema saved from "Add Fields & Rules" keeps certification_status on catalogs.
+        changed = await orig_apply_draft_meta(self, s, attr, draft, payload, fields)
+        if "attribute_schema" in fields and _attr_is_catalog(attr):
+            await _ensure_catalog_certification(s, attr.attribute_id, draft)
+        return changed
 
     async def _patched_get_list(self, *args, **kwargs):
         # Pass through untouched: upstream is get_list(self, list_code, sel: VersionSelector).
@@ -475,6 +584,8 @@ try:
             res.table_type = final_tt
         except Exception as e:
             print(f"[sitecustomize] Failed to set table_type on create: {e}", file=sys.stderr)
+        if final_tt == "catalog":
+            await _certify_open_draft(res.list_id)
         return res, vinfo
 
     async def _patched_update_list(self, payload, actor):
@@ -490,6 +601,8 @@ try:
                 attr = await self._get_list(s, payload.list_code, lock=True)
                 attr.table_type = tt
                 await s.flush()
+                if tt == "catalog":
+                    await _ensure_catalog_certification(s, attr.attribute_id)
                 await uow.log("list.updated", "list", attr.attribute_id, None, {"table_type": tt})
                 summary = await self._summary(s, attr)
                 summary.table_type = tt
@@ -506,6 +619,8 @@ try:
                 res.table_type = tt
             except Exception as e:
                 print(f"[sitecustomize] Failed to set table_type on update: {e}", file=sys.stderr)
+            if tt == "catalog":
+                await _certify_open_draft(res.list_id)
         return res, vinfo
 
     ls_mod.G2PCatalogueListService.get_list = _patched_get_list
@@ -513,7 +628,9 @@ try:
     ls_mod.G2PCatalogueListService._summary = _patched_summary
     ls_mod.G2PCatalogueListService.create_list = _patched_create_list
     ls_mod.G2PCatalogueListService.update_list = _patched_update_list
-    print("[standalone] Patched G2PCatalogueListService with independent table_type support", file=sys.stderr)
+    ls_mod.G2PCatalogueListService._create_draft = _patched_create_draft
+    ls_mod.G2PCatalogueListService._apply_draft_meta = _patched_apply_draft_meta
+    print("[standalone] Patched G2PCatalogueListService with independent table_type and catalog certification support", file=sys.stderr)
 
     # ---- Geolocation unit attributes extension ----
     import openg2p_gen2_master_data.services.g2p_catalogue_geo_service as gs_mod

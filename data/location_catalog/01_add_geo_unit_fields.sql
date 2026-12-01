@@ -1,5 +1,6 @@
 -- Extension migration: add shapefile metadata fields from eth_regions.sql / eth_zones.sql / eth_woredas.sql
--- onto MDS g2p_geo_version_units and g2p_geo_level_values without changing core MDS code.
+-- onto MDS g2p_geo_version_units and g2p_geo_level_values without changing core MDS code
+-- (core tables get a column and a trigger; no core function is replaced).
 -- Supports both ETH (ET01 / l1) and ETH-OAN (region-ET01 / level-region) identifiers.
 
 BEGIN;
@@ -7,28 +8,24 @@ BEGIN;
 ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb;
 ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb;
 
-CREATE OR REPLACE FUNCTION g2p_catalogue_materialise_geo() RETURNS integer
+-- Geo unit attributes reach the materialised g2p_geo_level_values through our own trigger: the
+-- core function g2p_catalogue_materialise_geo() is NOT replaced (earlier versions of this file did;
+-- the API's start-up migration puts the core version back).
+CREATE OR REPLACE FUNCTION g2p_coss_geo_level_value_attributes() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE v integer;
 BEGIN
-  v := g2p_catalogue_current_geo_version();
-  IF v IS NULL THEN
-    RETURN NULL;
+  IF NEW.attributes IS NULL THEN
+    SELECT u.attributes INTO NEW.attributes
+      FROM g2p_geo_version_units u
+     WHERE u.version_no = g2p_catalogue_current_geo_version() AND u.unit_id = NEW.level_value_id;
   END IF;
-  DELETE FROM g2p_geo_level_values;
-  DELETE FROM g2p_geo_levels;
-  INSERT INTO g2p_geo_levels (level_id, level_mnemonic, parent_level_id)
-  SELECT level_id, level_mnemonic, parent_level_id
-    FROM g2p_geo_version_levels WHERE version_no = v;
-  INSERT INTO g2p_geo_level_values (level_value_id, level_id, level_value_mnemonic, parent_level_value_id, attributes)
-  SELECT unit_id, level_id, name, parent_unit_id, attributes
-    FROM g2p_geo_version_units WHERE version_no = v AND status = 'ACTIVE';
-  INSERT INTO g2p_catalogue_state (key, int_value, updated_at)
-  VALUES ('geo.current_version_no', v, now())
-  ON CONFLICT (key) DO UPDATE SET int_value = EXCLUDED.int_value, updated_at = now();
-  PERFORM g2p_catalogue_bump_legacy_generation();
-  RETURN v;
+  RETURN NEW;
 END $$;
+
+DROP TRIGGER IF EXISTS trg_g2p_coss_geo_level_value_attributes ON g2p_geo_level_values;
+CREATE TRIGGER trg_g2p_coss_geo_level_value_attributes
+    BEFORE INSERT ON g2p_geo_level_values
+    FOR EACH ROW EXECUTE FUNCTION g2p_coss_geo_level_value_attributes();
 
 ALTER TABLE g2p_geo_version_units DISABLE TRIGGER trg_g2p_geo_version_units_guard;
 

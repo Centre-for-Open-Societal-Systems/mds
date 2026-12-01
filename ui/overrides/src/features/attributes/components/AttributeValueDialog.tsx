@@ -10,6 +10,7 @@ import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import TypedAttributeFields from "@/features/catalogue/components/TypedAttributeFields";
 import { ErrorBox, Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
 import { isCatalogDataset } from "@/features/catalogue/classification";
+import { certificationLabel, certificationOptions, initialCertification } from "@/features/catalogue/certification";
 import type {
     DraftValueInput,
     GetListValueResponse,
@@ -77,14 +78,17 @@ export default function AttributeValueDialog({
     const schemaObj = (list.attribute_schema ?? null) as Record<string, unknown> | null;
     const schemaProps = (schemaObj?.properties ?? null) as Record<string, unknown> | null;
     const hasExplicitCert = Boolean(schemaProps && "certification_status" in schemaProps);
-    const allowsCertField = isCatalog && (!schemaObj || hasExplicitCert || schemaObj.additionalProperties !== false);
+    const hasDeclaredFields = Object.keys(schemaProps ?? {}).some((k) => k !== "certification_status" && k !== "mds_id");
+    // Every catalog has a Certification Status (the API hook adds the field to catalog drafts).
+    const allowsCertField = isCatalog;
 
-    const [certificationStatus, setCertificationStatus] = useState<string>(() => {
-        if (value?.attributes?.certification_status) {
-            return String(value.attributes.certification_status);
-        }
-        return mode === "add" ? "Uncertified" : "Certified";
-    });
+    const certOptions = useMemo(
+        () => certificationOptions(schemaProps as Record<string, any> | null),
+        [schemaProps],
+    );
+    const [certificationStatus, setCertificationStatus] = useState<string>(() =>
+        initialCertification(certOptions, value?.attributes?.certification_status, mode),
+    );
     const [showTranslations, setShowTranslations] = useState<boolean>(
         Boolean(value?.display_i18n && Object.keys(value.display_i18n).length > 0)
     );
@@ -258,8 +262,11 @@ export default function AttributeValueDialog({
                                 onChange={(e) => setCertificationStatus(e.target.value)}
                                 className={inputClass}
                             >
-                                <option value="Uncertified">Uncertified</option>
-                                <option value="Certified">Certified</option>
+                                {(certOptions.includes(certificationStatus) ? certOptions : [certificationStatus, ...certOptions]).map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {certificationLabel(opt)}
+                                    </option>
+                                ))}
                             </select>
                         </Field>
                     ) : null}
@@ -279,7 +286,14 @@ export default function AttributeValueDialog({
                     ) : null}
                 </div>
 
-                {/* Form View: Section 2 - Entity Attributes / Schema Form */}
+                {/* Form View: Section 2 - Entity Attributes / Schema Form. Only fields declared in the
+                    schema are editable; a list without fields shows a hint instead of a free JSON box
+                    (stored fields are kept as they are). */}
+                {!hasDeclaredFields ? (
+                    <p className="text-[13px] text-gray-500 px-1">
+                        This list has no fields. Add them under <b>Add Fields &amp; Rules</b> (or import a CSV into a fresh list).
+                    </p>
+                ) : (
                 <div className="bg-gray-50/70 border border-gray-200 rounded-lg p-5 space-y-4">
                     <div className="flex items-center justify-between border-b border-gray-200 pb-2">
                         <div className="flex items-center gap-2">
@@ -307,6 +321,7 @@ export default function AttributeValueDialog({
                         onChange={setAttributes}
                     />
                 </div>
+                )}
 
                 {/* Form View: Section 3 - Localization / Translations (Collapsible) */}
                 <div className="border border-gray-200 rounded-lg overflow-hidden">
