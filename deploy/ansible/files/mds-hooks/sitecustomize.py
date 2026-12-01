@@ -40,6 +40,18 @@ for k, v in list(os.environ.items()):
         common_k = "COMMON_" + k[len("MASTER_DATA_API_"):]
         os.environ.setdefault(common_k, v)
 
+# Register the master-data Settings (MASTER_DATA_API_* prefix) before anything
+# below imports iam_core. iam_core modules capture Settings.get_config(strict=False)
+# at import time; without this they build their own COMMON_* instance, so for
+# example the refresh-token store connects to redis on localhost and every
+# authenticated request fails with 500. Same order as openg2p_gen2_master_data.main.
+try:
+    from openg2p_gen2_master_data.config import Settings as _MdsSettings
+
+    _MdsSettings.get_config()
+except Exception as exc:
+    print(f"[sitecustomize] master-data Settings preload failed: {exc!r}", file=sys.stderr)
+
 _ALL_PERMISSIONS = {
     "referenceData:create",
     "referenceData:edit",
