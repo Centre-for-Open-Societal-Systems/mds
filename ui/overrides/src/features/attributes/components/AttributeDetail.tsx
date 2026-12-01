@@ -21,6 +21,7 @@ import { ErrorBox, Panel, Tabs, localizedLabel } from "@/features/catalogue/comp
 import { LicenceText, VisibilityBadge } from "@/features/catalogue/components/Publication";
 import { themeKey, themeLabel } from "@/features/catalogue/theme";
 import { deriveDataSource } from "@/features/catalogue/dataSource";
+import { isCatalogDataset } from "@/features/catalogue/classification";
 import type { GetListResponse, GetListVersionsResponse, JsonSchema, VersionRef } from "@/features/catalogue/types";
 import { useCatalogueLists } from "../hooks";
 import AttributeDialog from "./AttributeDialog";
@@ -109,7 +110,7 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
     };
 
     const backBar = (title?: string) => {
-        const isLookup = list?.table_type === "lookup";
+        const isLookup = list ? !isCatalogDataset(list) : false;
         const backUrl = isLookup ? "/datasets?type=lookup" : "/datasets?type=catalog";
         const backLabel = isLookup ? "All Lookups" : "All Catalogs";
         return (

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2 } from "lucide-react";
 import Pagination from "@/components/Pagination";
 import DeleteButton from "@/components/DeleteButton";
 import EditButton from "@/components/EditButton";
@@ -12,6 +12,7 @@ import type {
   GeoTreeNode,
 } from "../types";
 import { getValueLabel } from "../utils";
+import GeoUnitDetailDrawer, { type GeoUnitDetailSubject } from "./GeoUnitDetailDrawer";
 
 type GeoChildrenTableProps = {
   selected: GeoTreeNode | null;
@@ -48,6 +49,7 @@ export default function GeoChildrenTable({
   const [pageByLevel, setPageByLevel] = useState<Record<string, number>>({});
   const [sortKey, setSortKey] = useState<"name" | "children">("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [drawerUnit, setDrawerUnit] = useState<GeoUnitDetailSubject | null>(null);
   const pageSize = 10;
 
   const rows = childrenEntry?.values ?? [];
@@ -201,9 +203,10 @@ export default function GeoChildrenTable({
           <table className="w-full border-collapse bg-white table-fixed">
             <thead>
               <tr>
+                <th className="border-b border-gray-200 py-3 pl-4 pr-1" style={{ width: "40px" }} />
                 <th
                   className="text-left py-3 px-5 border-b border-gray-200 font-semibold text-[#ed7c22] text-[15px] tracking-wider"
-                  style={{ width: getRowLevelLabel ? "36%" : "45%" }}
+                  style={{ width: getRowLevelLabel ? "28%" : "36%" }}
                 >
                   <button
                     type="button"
@@ -213,17 +216,23 @@ export default function GeoChildrenTable({
                     {t("col_name")}
                   </button>
                 </th>
+                <th
+                  className="text-left py-3 px-5 border-b border-gray-200 font-semibold text-[#ed7c22] text-[15px] tracking-wider"
+                  style={{ width: "16%" }}
+                >
+                  P-Code
+                </th>
                 {getRowLevelLabel ? (
                   <th
                     className="text-left py-3 px-5 border-b border-gray-200 font-semibold text-[#ed7c22] text-[15px] tracking-wider"
-                    style={{ width: "20%" }}
+                    style={{ width: "16%" }}
                   >
                     {t("geo_level")}
                   </th>
                 ) : null}
                 <th
                   className="text-left py-3 px-5 border-b border-gray-200 font-semibold text-[#ed7c22] text-[15px] tracking-wider"
-                  style={{ width: getRowLevelLabel ? "18%" : "25%" }}
+                  style={{ width: "16%" }}
                 >
                   <button
                     type="button"
@@ -235,7 +244,7 @@ export default function GeoChildrenTable({
                 </th>
                 <th
                   className="text-left py-3 px-5 border-b border-gray-200 font-semibold text-[#ed7c22] text-[15px] tracking-wider"
-                  style={{ width: getRowLevelLabel ? "26%" : "30%" }}
+                  style={{ width: getRowLevelLabel ? "20%" : "26%" }}
                 >
                   {readOnly ? t("col_status") : t("col_actions")}
                 </th>
@@ -257,7 +266,7 @@ export default function GeoChildrenTable({
                         groupPage * pageSize
                       )
                     : group.rows;
-                  const colSpan = getRowLevelLabel ? 4 : 3;
+                  const colSpan = getRowLevelLabel ? 6 : 5;
                   const groupLabel =
                     getRowLevelLabel?.(group.rows[0]) || group.levelId;
                   const header =
@@ -276,18 +285,48 @@ export default function GeoChildrenTable({
                     ) : null;
                   const dataRows = visibleRows.map((row, index) => {
                     const count = getChildCount(row);
+                    const pcode = row.attributes?.pcode ? String(row.attributes.pcode) : row.level_value_id;
                     return (
                       <tr
                         key={row.level_value_id}
                         className={`cursor-pointer transition-colors duration-150 ${index % 2 === 1 ? "bg-white" : "bg-gray-50"} hover:bg-gray-100`}
                         onClick={() => onSelect(row)}
                       >
+                        <td
+                          className="py-2.5 pl-4 pr-1 align-middle text-center"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setDrawerUnit({
+                              unit_id: row.level_value_id,
+                              name: getValueLabel(row),
+                              level_label: getRowLevelLabel?.(row) || row.level_id,
+                              parent_unit_id: row.parent_level_value_id ?? null,
+                              status: row.status ?? "ACTIVE",
+                              name_i18n: row.name_i18n ?? null,
+                              attributes: row.attributes ?? null,
+                            });
+                          }}
+                        >
+                          <button
+                            type="button"
+                            title="View full geographic details"
+                            aria-label="View full geographic details"
+                            className="p-1 rounded-md border border-gray-200 hover:bg-gray-100 text-gray-600 hover:text-black cursor-pointer transition-colors"
+                          >
+                            <Maximize2 size={14} />
+                          </button>
+                        </td>
                         <td className="py-2.5 px-5 align-middle">
                           <div
                             className="truncate text-[15px] text-black"
                             title={getValueLabel(row)}
                           >
                             {getValueLabel(row)}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-5 align-middle">
+                          <div className="truncate font-mono text-[13px] text-gray-700" title={pcode}>
+                            {pcode}
                           </div>
                         </td>
                         {getRowLevelLabel ? (
@@ -366,6 +405,7 @@ export default function GeoChildrenTable({
       </div>
 
       {footer}
+      <GeoUnitDetailDrawer unit={drawerUnit} onClose={() => setDrawerUnit(null)} />
     </div>
   );
 }

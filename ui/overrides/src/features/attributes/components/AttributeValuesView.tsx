@@ -15,6 +15,7 @@ import DeleteButton from "@/components/DeleteButton";
 import { useRbac } from "@/context/RbacContext";
 import { errorMessage, useCatalogueApi } from "@/features/catalogue/api";
 import { ErrorBox, StatusBadge, localizedLabel } from "@/features/catalogue/components/ui";
+import { isCropCatalogDataset } from "@/features/catalogue/classification";
 import type { ListSummary, ListValue, VersionRef } from "@/features/catalogue/types";
 import { useListValues, valueHasChildren } from "../hooks";
 import AttributeValueDialog from "./AttributeValueDialog";
@@ -115,7 +116,7 @@ export default function AttributeValuesView({
         });
     }, [schemaProps, allValues]);
 
-    const isCropCatalog = list.list_id === "CROP_CATALOG" || list.list_code === "CROP_CATALOG";
+    const isCropCatalog = isCropCatalogDataset(list);
     const certField = useMemo(
         () => schemaFields.find((f) => f.key === "certification_status") ?? null,
         [schemaFields],

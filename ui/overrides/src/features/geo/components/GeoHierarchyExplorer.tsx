@@ -268,6 +268,7 @@ export default function GeoHierarchyExplorer({
             parent_level_value_id: unit.parent_unit_id ?? null,
             status: unit.status,
             name_i18n: unit.name_i18n ?? null,
+            attributes: unit.attributes ?? null,
           });
         }
         if (out.length >= payload.total || payload.units.length < UNITS_PAGE_SIZE) break;
@@ -1126,6 +1127,7 @@ export default function GeoHierarchyExplorer({
           levelValueId={nodeForm.node?.kind === "value" ? nodeForm.node.value?.level_value_id : undefined}
           initialName={nodeForm.node?.kind === "value" ? nodeForm.node.label : ""}
           initialNameI18n={nodeForm.node?.kind === "value" ? nodeForm.node.value?.name_i18n : null}
+          initialAttributes={nodeForm.node?.kind === "value" ? nodeForm.node.value?.attributes : null}
           levelChoices={
             nodeForm.mode === "add" && nodeForm.parentLevelValueId
               ? getChildLevels(orderedLevels, nodeForm.levelId).map((l) => ({

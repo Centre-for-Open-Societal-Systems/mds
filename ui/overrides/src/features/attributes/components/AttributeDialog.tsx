@@ -9,6 +9,7 @@ import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import { PublicationFields, type PublicationValue } from "@/features/catalogue/components/Publication";
 import { useCatalogueConfig } from "@/features/catalogue/hooks";
 import { ErrorBox, Field, Modal, inputClass, textareaClass } from "@/features/catalogue/components/ui";
+import { resolveTableType } from "@/features/catalogue/classification";
 import type { ListAndDraftResponse, ListSummary } from "@/features/catalogue/types";
 
 type AttributeDialogProps = {
@@ -36,7 +37,7 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
     const [ownerOrg, setOwnerOrg] = useState(attribute?.owner_org ?? "");
     const [domain, setDomain] = useState(attribute?.domain ?? "");
     const [isHierarchical, setIsHierarchical] = useState(attribute?.is_hierarchical ?? false);
-    const [tableType, setTableType] = useState<string>(attribute?.table_type ?? "lookup");
+    const [tableType, setTableType] = useState<string>(resolveTableType(attribute));
 
     const handleDisplayChange = (val: string) => {
         setDisplay(val);
@@ -98,7 +99,7 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
                 if ((a.description ?? "") !== description.trim()) payload.description = description.trim();
                 if ((a.owner_org ?? "") !== ownerOrg.trim()) payload.owner_org = ownerOrg.trim();
                 if ((a.domain ?? "") !== domain.trim().toLowerCase()) payload.domain = domain.trim().toLowerCase();
-                if ((a.table_type ?? "lookup") !== tableType) payload.table_type = tableType;
+                if ((a.table_type ?? "") !== tableType) payload.table_type = tableType;
                 if ((a.visibility ?? "private") !== publication.visibility) payload.visibility = publication.visibility;
                 if ((a.licence_uri ?? "") !== publication.licenceUri.trim()) payload.licence_uri = publication.licenceUri.trim();
                 if ((a.licence_label ?? "") !== publication.licenceLabel.trim()) payload.licence_label = publication.licenceLabel.trim();
