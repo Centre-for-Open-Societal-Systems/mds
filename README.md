@@ -8,13 +8,17 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 - **UI Component Overlay (`ui/overrides/`)**: Custom Next.js components replace default upstream views at build time via `docker/ui.Dockerfile`.
 - **Catalog vs. Lookup Differentiation (`sitecustomize.py`)**: Adds `table_type` support (`catalog` vs `lookup`) directly to `master-data-api` via runtime Python hooks.
-- **Certification Lifecycle**: Adds `certification_status` (`Certified` / `Uncertified`) to the 4 master catalogs. Existing baseline data defaults to `Certified`; new entries default to `Uncertified`.
+- **Certification Lifecycle**: Adds `certification_status` (`CERTIFIED` / `UNCERTIFIED` / `PROVISIONAL`) to the 4 master catalogs. Existing baseline data defaults to `CERTIFIED`; new entries default to `UNCERTIFIED`.
 - **Clean Navigation**:
   - Dedicated views for **All Catalogs** and **All Lookups** (classified by `table_type`).
   - Breadcrumb back-navigation preserving active filters (`/datasets?type=catalog` vs `/datasets?type=lookup`).
   - Top-only pagination controls (bottom pagination removed).
   - Expanded entry drawer with bottom-only **Edit catalog** modal trigger.
   - Dynamically wrapped schema columns with text clamping.
+
+**How it all works** (UI features by screen, UI → API calls, what the API hook patches, the SQL, CSV import rules): see [docs/EXTENSION.md](docs/EXTENSION.md).
+
+**Tests**: `tests/run.sh` (UI logic, API hook in the official API image, and an extension SQL re-run check). Details in [docs/EXTENSION.md §8](docs/EXTENSION.md#8-tests).
 
 ---
 

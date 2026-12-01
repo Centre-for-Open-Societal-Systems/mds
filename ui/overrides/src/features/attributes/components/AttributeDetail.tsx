@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 import { ArrowLeft, Sparkles, CheckCircle, Clock, Settings } from "lucide-react";
@@ -8,6 +8,9 @@ import { toast } from "react-toastify";
 import Button from "@/components/Button";
 import TableSkeleton from "@/components/TableSkeleton";
 import Can from "@/components/Can";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { useFetch } from "@/shared/hooks/useFetch";
+import { getErrorMessage } from "@/shared/utils/errorHandler";
 import EditButton from "@/components/EditButton";
 import { useRbac } from "@/context/RbacContext";
 import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
@@ -53,6 +56,9 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
     const [editOpen, setEditOpen] = useState(false);
     const [valuesNonce, setValuesNonce] = useState(0);
     const [openDraftDialog, setOpenDraftDialog] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const { execute: deleteList } = useFetch();
 
     const versionsQuery = useCatalogueQuery<GetListVersionsResponse>("get_list_versions", { list_code: attributeId });
     const versions = versionsQuery.data?.versions ?? [];
@@ -72,6 +78,17 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
             : null,
     );
     const list = listQuery.data?.list;
+
+    // Keep ?type=catalog|lookup in the address so the sidebar highlights All Catalogs or
+    // All Lookups by the list's own Table Type (Group plays no part).
+    const listType = list ? (isCatalogDataset(list) ? "catalog" : "lookup") : null;
+    useEffect(() => {
+        if (!listType || typeof window === "undefined") return;
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("type") === listType) return;
+        url.searchParams.set("type", listType);
+        window.history.replaceState(window.history.state, "", url.toString());
+    }, [listType]);
     const shown = listQuery.data?.version ?? null;
 
     const canEdit = can(REFERENCE_DATA_ACTIONS.edit);
@@ -160,6 +177,82 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
 
     const title = localizedLabel(list.display, list.display_i18n, locale) || list.list_code || list.list_id;
     const listCode = list.list_code || list.list_id;
+
+    // A list that was never published and has no open draft (its first draft was discarded or
+    // rejected) is an empty shell: nothing is in effect and nothing to show. Offer the two ways
+    // forward instead of the API's "no published version in effect" error.
+    const neverPublished = !versions.some((v) => v.status === "PUBLISHED");
+    if (neverPublished && !draft) {
+        const typeLabel = isCatalogDataset(list) ? "catalog" : "lookup";
+        const proceedDelete = async () => {
+            setDeleting(true);
+            const result = await deleteList("/api/attributes/delete-attribute", {
+                method: "POST",
+                body: JSON.stringify({ attribute_id: list.list_id, cascade: true }),
+            });
+            setDeleting(false);
+            setConfirmDelete(false);
+            if (result?.attribute_id) {
+                toast.success(t("attribute_deleted_successfully"));
+                router.push(typeLabel === "lookup" ? "/datasets?type=lookup" : "/datasets?type=catalog");
+            } else {
+                toast.error(getErrorMessage(result?.error || result?.statusText, result?.code, t));
+            }
+        };
+        return (
+            <div className="space-y-4">
+                {backBar(title)}
+                <Panel>
+                    <div className="space-y-4 py-2">
+                        <div>
+                            <h3 className="text-[17px] font-semibold text-gray-900">This {typeLabel} has never been published</h3>
+                            <p className="text-[14px] text-gray-600 mt-1">
+                                <b>{listCode}</b> exists, but it has no published version and no open draft
+                                {versions.length > 0 ? " (its last draft was discarded or rejected)" : ""}. Nothing from it is in
+                                effect, and other systems cannot see it. Start a draft to add fields and entries and send them
+                                for approval, or delete it if it is not needed.
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap gap-3">
+                            <Can action={REFERENCE_DATA_ACTIONS.edit}>
+                                <Button variant="primary" onClick={() => setOpenDraftDialog(true)}>
+                                    Start a draft
+                                </Button>
+                            </Can>
+                            <Can action={REFERENCE_DATA_ACTIONS.delete}>
+                                <Button variant="secondary" onClick={() => setConfirmDelete(true)}>
+                                    Delete this {typeLabel}
+                                </Button>
+                            </Can>
+                        </div>
+                    </div>
+                </Panel>
+                {openDraftDialog ? (
+                    <NoteDialog
+                        open
+                        title={t("cat_open_draft")}
+                        message={t("cat_open_draft_hint_first", { no: 1 })}
+                        noteLabel={t("cat_change_note")}
+                        showEffectiveFrom
+                        confirmLabel={t("cat_open_draft")}
+                        confirmVariant="primary"
+                        onConfirm={handleCreateDraft}
+                        onClose={() => setOpenDraftDialog(false)}
+                    />
+                ) : null}
+                <ConfirmDialog
+                    open={confirmDelete}
+                    title={t("confirm_remove_attribute")}
+                    message={`${t("confirm_remove_attribute_msg")} "${title}"?`}
+                    danger
+                    confirmLabel={t("delete")}
+                    confirming={deleting}
+                    onConfirm={proceedDelete}
+                    onClose={() => setConfirmDelete(false)}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="space-y-4">

@@ -15,3 +15,5 @@ Ansible puts every `*.js` and `*.py` file in this folder into the `mds-hooks` Co
 - Anyone who can reach the UI is an admin. Restrict access with `mds_ingress_allowlist_cidrs`, basic auth, or a VPN.
 - **Logout** sends the browser to the UI's internal IAM URL, so it shows an error page. Open `https://<ui-host>/mock-iam/logout` instead.
 - These hooks patch iam-core internals (`ValidateAndRefreshTokenMiddleware`, `ResolvePermissionMiddleware`). After you change the image tag, check the API log for `[standalone] iam-core auth bypass active`.
+
+**Extension patches (always on, whatever `MDS_STANDALONE_AUTH` says):** `sitecustomize.py` also registers the master-data settings before `iam_core` loads, adds `table_type` to lists and `attributes` to geo units, and relaxes validation for the `mds_id` / `certification_status` extension fields. The full list is in [docs/EXTENSION.md §6](../../../../docs/EXTENSION.md#6-what-the-api-hook-changes). After an image upgrade, check the API log for the three `Patched …` lines and run `tests/run.sh api` with `API_IMAGE=<new image>`.

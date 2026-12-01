@@ -15,7 +15,8 @@ import DeleteButton from "@/components/DeleteButton";
 import { useRbac } from "@/context/RbacContext";
 import { errorMessage, useCatalogueApi } from "@/features/catalogue/api";
 import { ErrorBox, StatusBadge, localizedLabel } from "@/features/catalogue/components/ui";
-import { isCropCatalogDataset } from "@/features/catalogue/classification";
+import { isCatalogDataset, isCropCatalogDataset } from "@/features/catalogue/classification";
+import { certificationLabel, certificationState } from "@/features/catalogue/certification";
 import type { ListSummary, ListValue, VersionRef } from "@/features/catalogue/types";
 import { useListValues, valueHasChildren } from "../hooks";
 import AttributeValueDialog from "./AttributeValueDialog";
@@ -37,13 +38,6 @@ interface AttributeValuesViewProps {
 
 const PAGE_SIZE = 10;
 const th = "text-left pb-3 px-6 border-b border-gray-200 font-semibold text-[#ED7C22] text-[16px] tracking-wider";
-
-function attributeSummary(attrs: Record<string, unknown> | null | undefined): string {
-    if (!attrs) return "";
-    return Object.entries(attrs)
-        .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
-        .join(" · ");
-}
 
 interface SchemaField {
     key: string;
@@ -92,39 +86,32 @@ export default function AttributeValuesView({
         reloadNonce * 1000 + localNonce,
     );
 
-    // Dynamic schema columns: schema properties first, then any extra attributes on records
+    // Columns come from the list's schema only, so every list looks the same: a list without
+    // fields shows code, name, order and status; fields typed into an entry without being in the
+    // schema are not columns (the row drawer still shows them). certification_status is a column
+    // on catalogs only, whether or not the schema declares it.
     const schemaProps = (list.attribute_schema?.properties || {}) as Record<string, any>;
-    const schemaFields: SchemaField[] = useMemo(() => {
-        const declaredKeys = Object.keys(schemaProps);
-        const recordKeys = new Set<string>();
-        for (const v of allValues) {
-            if (v.attributes && typeof v.attributes === "object") {
-                for (const k of Object.keys(v.attributes)) {
-                    recordKeys.add(k);
-                }
-            }
-        }
-        const combinedKeys = Array.from(new Set([...declaredKeys, ...Array.from(recordKeys)])).filter((k) => k !== "mds_id");
-        return combinedKeys.map((key) => {
-            const def = schemaProps[key];
-            const title = def?.title || def?.description || key.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-            return {
-                key,
-                title,
-                type: def?.type || "string",
-            };
-        });
-    }, [schemaProps, allValues]);
+    const isCatalog = isCatalogDataset(list);
+    const titleOf = (key: string) => {
+        const def = schemaProps[key];
+        return def?.title || def?.description || key.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+    };
+    const schemaFields: SchemaField[] = useMemo(
+        () =>
+            Object.keys(schemaProps)
+                .filter((k) => k !== "mds_id" && k !== "certification_status")
+                .map((key) => ({ key, title: titleOf(key), type: schemaProps[key]?.type || "string" })),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [schemaProps],
+    );
 
     const isCropCatalog = isCropCatalogDataset(list);
-    const certField = useMemo(
-        () => schemaFields.find((f) => f.key === "certification_status") ?? null,
-        [schemaFields],
+    const certField: SchemaField | null = useMemo(
+        () => (isCatalog ? { key: "certification_status", title: titleOf("certification_status"), type: "string" } : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [isCatalog, schemaProps],
     );
-    const regularSchemaFields = useMemo(
-        () => schemaFields.filter((f) => f.key !== "certification_status"),
-        [schemaFields],
-    );
+    const regularSchemaFields = schemaFields;
 
     const isHierarchical = list.is_hierarchical;
     const searching = Boolean(searchText.trim());
@@ -213,7 +200,8 @@ export default function AttributeValuesView({
     };
 
     const showActions = editable;
-    const totalColumns = 6 + (schemaFields.length > 0 ? schemaFields.length : 1) + (showActions ? 1 : 0) + 1;
+    // expand, No., ID, Code, Name, Sort Order, Status + fields + certification + actions
+    const totalColumns = 7 + regularSchemaFields.length + (certField ? 1 : 0) + (showActions ? 1 : 0);
 
     return (
         <div className="space-y-4">
@@ -360,23 +348,17 @@ export default function AttributeValuesView({
                                     <th className={th} style={{ minWidth: "160px" }}>Name</th>
 
                                     {/* Dynamic Columns for Schema Properties */}
-                                    {schemaFields.length > 0 ? (
-                                        regularSchemaFields.map((field) => (
-                                            <th
-                                                key={field.key}
-                                                className={th}
-                                                style={{ minWidth: "140px", maxWidth: "260px" }}
-                                            >
-                                                <div className="line-clamp-2 break-words whitespace-normal leading-snug">
-                                                    {field.title}
-                                                </div>
-                                            </th>
-                                        ))
-                                    ) : (
-                                        <th className={th} style={{ minWidth: "160px", maxWidth: "260px" }}>
-                                            {t("cat_attributes")}
+                                    {regularSchemaFields.map((field) => (
+                                        <th
+                                            key={field.key}
+                                            className={th}
+                                            style={{ minWidth: "140px", maxWidth: "260px" }}
+                                        >
+                                            <div className="line-clamp-2 break-words whitespace-normal leading-snug">
+                                                {field.title}
+                                            </div>
                                         </th>
-                                    )}
+                                    ))}
 
                                     {/* Sort Order, Certification Status (if present), and Status at the end */}
                                     <th className={th} style={{ width: "80px" }}>{t("sort_order")}</th>
@@ -415,7 +397,6 @@ export default function AttributeValuesView({
                                             .map(([l, v]) => `${l}: ${v}`)
                                             .join("\n");
                                         const retired = item.status === "RETIRED";
-                                        const attrs = attributeSummary(item.attributes);
 
                                         return (
                                             <tr
@@ -465,9 +446,8 @@ export default function AttributeValuesView({
                                                     ) : null}
                                                 </td>
 
-                                                {/* Dynamic Field Values or Fallback Attribute Summary */}
-                                                {schemaFields.length > 0 ? (
-                                                    regularSchemaFields.map((field) => {
+                                                {/* Field values (schema fields only) */}
+                                                {regularSchemaFields.map((field) => {
                                                         const val = item.attributes?.[field.key];
                                                         const displayVal = val === null || val === undefined
                                                             ? "—"
@@ -491,32 +471,26 @@ export default function AttributeValuesView({
                                                                 </div>
                                                             </td>
                                                         );
-                                                    })
-                                                ) : (
-                                                    <td className="py-2.5 px-6 align-top font-mono text-[12px] text-gray-600" style={{ minWidth: "160px", maxWidth: "280px" }}>
-                                                        <div className="line-clamp-3 break-words whitespace-normal" title={attrs}>
-                                                            {attrs || "—"}
-                                                        </div>
-                                                    </td>
-                                                )}
+                                                    })}
 
                                                 {/* Sort Order, Certification Status (right before Status), and Status */}
                                                 <td className="py-2.5 px-6 align-top text-[15px] text-gray-600">{item.sort_order ?? 0}</td>
                                                 {certField ? (() => {
                                                     const certVal = item.attributes?.certification_status;
-                                                    const certStr = String(certVal || "").toLowerCase();
-                                                    const certified = certStr.includes("cert") && !certStr.includes("uncert");
+                                                    const certState = certificationState(certVal);
                                                     return (
                                                         <td
                                                             key={certField.key}
                                                             className="py-2.5 px-6 align-top text-[14px] text-gray-700"
                                                             style={{ minWidth: "140px", maxWidth: "260px" }}
                                                         >
-                                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-semibold border ${certified
+                                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-semibold border ${certState === "certified"
                                                                 ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                                                : "bg-amber-50 text-amber-800 border-amber-200"
+                                                                : certState === "provisional"
+                                                                    ? "bg-sky-50 text-sky-800 border-sky-200"
+                                                                    : "bg-amber-50 text-amber-800 border-amber-200"
                                                                 }`}>
-                                                                {certified ? "Certified" : "Uncertified"}
+                                                                {certVal == null || certVal === "" ? "—" : certificationLabel(certVal)}
                                                             </span>
                                                         </td>
                                                     );
