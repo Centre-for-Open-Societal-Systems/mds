@@ -24,10 +24,10 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 ## Catalogs & Lookups
 
-The reference data comes from the official OpenG2P **ETH country pack** (geography, core code
-lists, `agriculture` theme). This extension does not create its own copies of those lists: it
-extends the ETH lists in place with `data/migrate_coss_extensions_to_eth.sql`. It also adds one
-list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`).
+The reference data comes from the **ETH-OAN country pack** (Centre-for-Open-Societal-Systems/openg2p-data,
+`packs/ETH-OAN`: geography, core code lists, `agriculture` theme), loaded by the official pack loader.
+The pack JSON already holds the COSS additions: Gen1 codes, the Ethio-Seed / MoA fields and
+`INPUT_CATALOG`. No SQL seeds or changes list data.
 
 **Catalogs** (`table_type = 'catalog'`, carry `certification_status`):
 
@@ -36,7 +36,7 @@ list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`
 | `CROP_COMMODITY` | Crop Commodity | ETH pack + Ethio-Seed / MoA enrichment (129 `es_code`s) |
 | `SEED_VARIETY` | Seed Variety | ETH pack + Ethio-Seed category, release date, source, inspection defaults |
 | `LIVESTOCK_BREED` | Livestock Breed | ETH pack + MoA National Livestock Standard / ET-LITS |
-| `INPUT_CATALOG` | Agricultural Inputs Catalog | `seed_input_catalog.sql` (COSS-only) |
+| `INPUT_CATALOG` | Agricultural Inputs Catalog | ETH-OAN `input_catalog.json` (COSS-only) |
 
 **Lookups** (`table_type = 'lookup'`): every other list. Those the extension enriches are
 `CROP_CATEGORY`, `AGRO_ECOLOGICAL_ZONE`, `SEED_TYPE` (national demand summary and trend),
@@ -91,12 +91,14 @@ docker compose ps
 ```
 
 ### 5. Seed Database & Apply the COSS Extensions
-1. Load the ETH country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`, `--pack .../packs/ETH --load geo,codelists --domains agriculture`).
-2. Apply the extensions. Both files are idempotent and safe to re-run:
+1. Start the API once, so its migration (with the hook) creates the tables, the extension columns and
+   the `mds_id` / certification triggers.
+2. Load the ETH-OAN country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`,
+   `--pack <openg2p-data>/packs/ETH-OAN --load geo,codelists --domains agriculture`).
+3. Add the geo unit fields (idempotent, safe to re-run):
 
 ```bash
-docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/seed_input_catalog.sql
-docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/migrate_coss_extensions_to_eth.sql
+docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/location_catalog/01_add_geo_unit_fields.sql
 ```
 
 ### 6. Access the Application
@@ -169,7 +171,7 @@ docker compose up -d --build
 ```
 
 ### 5. Run Database Migration & Catalog Seeding
-Load the ETH pack, then apply `data/seed_input_catalog.sql` and `data/migrate_coss_extensions_to_eth.sql` as in Quick Start step 5.
+Load the ETH-OAN pack, then apply `data/location_catalog/01_add_geo_unit_fields.sql` as in Quick Start step 5.
 For Kubernetes deployments, see `deploy/ansible/files/catalog-scripts/README.md`.
 
 ### 6. Reverse Proxy & SSL Configuration (Nginx Example)
@@ -234,7 +236,7 @@ Reference data is seeded **only from the country pack JSON**, never with SQL. Th
 - **A new list**: a new JSON file in `domains/agriculture/` (or `codelists/`) with a unique `attribute_id`. A catalogue (rather than a lookup) also needs its code in `_DEFAULT_CATALOG_CODES` in `sitecustomize.py`, and a prefix in `g2p_mds_prefix_for_list` for readable `mds_id`s.
 - Run `python3 scripts/packs/validate_pack.py packs/ETH-OAN`, open a PR to openg2p-data `develop`. Its build publishes the seed image; the next seed run (`04-seed-catalogs.yml`) opens a DRAFT for every changed list, approved in the UI (maker-checker).
 - Database structure (columns, triggers) is code, not seed data: it lives in the API hook (`sitecustomize.py`), installed with the API's migration.
-- `data/seed_input_catalog.sql` and `data/migrate_coss_extensions_to_eth.sql` are legacy: their content is in ETH-OAN now, and the deploy no longer runs them.
+- The old data SQL (`seed_input_catalog.sql`, `migrate_coss_extensions_to_eth.sql`) is removed: its content is in ETH-OAN and the hook.
 
 ### Geography Boundaries (MinIO & GeoJSON)
 Under **Geography → Boundaries**:

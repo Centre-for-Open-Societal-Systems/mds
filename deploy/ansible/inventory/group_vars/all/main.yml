@@ -165,8 +165,7 @@ mds_seed_owner_org: ""
 # Looked up in files/catalog-scripts/data/ (shipped by Jenkins), then the repo's data/.
 # Reference data is NOT seeded with SQL: lists, schemas and values come from the pack JSON, and
 # the mds_id / certification triggers and table_type come with the API hook (sitecustomize.py).
-# seed_input_catalog.sql and migrate_coss_extensions_to_eth.sql are only for an old database
-# that was seeded before ETH-OAN carried that data; do not add them back here.
+# Never add data SQL here: new lists, fields and values go in the pack JSON.
 mds_seed_extensions: true
 mds_seed_extension_sql:
   - location_catalog/01_add_geo_unit_fields.sql   # geo unit attributes (pcode, lat/long, admin names)

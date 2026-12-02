@@ -162,15 +162,15 @@ The API still runs.
 
 ## 7. Data and SQL
 
-Run after the ETH pack is loaded, in this order. Each file is one transaction and is safe to re-run
-(proved by `tests/run.sh sql`).
+Reference data is not seeded with SQL: lists, schemas and values (Gen1 codes, Ethio-Seed / MoA
+fields, `INPUT_CATALOG`, `certification_status`) are in the ETH-OAN pack JSON; `table_type` and the
+`mds_id` / certification triggers come with the hook. What is left runs after the pack load; each
+file is one transaction and is safe to re-run (proved by `tests/run.sh sql`).
 
 | File (mds repo) | openg2p-data copy | What it does |
 |---|---|---|
-| `data/seed_input_catalog.sql` | `scripts/mds-extensions/01_seed_input_catalog.sql` | **Legacy, not deployed.** `INPUT_CATALOG` is `packs/ETH-OAN/domains/agriculture/input_catalog.json` |
-| `data/migrate_coss_extensions_to_eth.sql` | `02_migrate_coss_extensions_to_eth.sql` | **Legacy, not deployed.** Extended schemas and Ethio-Seed / MoA enrichment are in the ETH-OAN list JSON; the `mds_id` and certification triggers are installed by the hook; `table_type` defaults by code in the hook |
 | `data/location_catalog/01_add_geo_unit_fields.sql` | `03_add_geo_unit_fields.sql` | P-code, admin names and codes, lat/long and shape fields on every geo unit. Name matches only within the same region |
-| `data/cleanup_coss_local_catalogs.sql` | `cleanup_coss_local_catalogs.sql` | Optional: removes the old `*_CATALOG` lists of the earlier client scripts |
+| `data/cleanup_coss_local_catalogs.sql` | — | Opt-in (`mds_seed_cleanup_legacy`): removes the old `*_CATALOG` lists of the earlier client scripts |
 
 **Extension attributes on values**
 
@@ -184,11 +184,9 @@ Run after the ETH pack is loaded, in this order. Each file is one transaction an
 **Environment differences to know**
 
 - **Certification values.** Always `CERTIFIED`, `UNCERTIFIED` or `PROVISIONAL`, the same as
-  `install_auto_certification_triggers.sql` and staging. Older versions of this repo's SQL used
-  `Certified` / `Uncertified`. Mixed data made every draft submit fail with
-  `'CERTIFIED' is not one of ['Certified', 'Uncertified']`. Re-running
-  `migrate_coss_extensions_to_eth.sql` converts old values and schemas, and the hook no longer
-  lets letter case block a submit.
+  staging. Older SQL used `Certified` / `Uncertified`; mixed data made every draft submit fail with
+  `'CERTIFIED' is not one of ['Certified', 'Uncertified']`. The removed migration SQL converted old
+  values, and the hook no longer lets letter case block a submit.
 - **country-pack-loader.** It re-publishes the pack lists on every deploy, which drops the
   enrichment and returns those lists to the pack's original fields. Either disable the code-list
   reload (`geoSeed.load.codelists: false`) or move the enrichment into the ETH-OAN pack.
@@ -217,7 +215,9 @@ again after changing the API image tag. Run `sql` after any change under `data/`
 - Integrations is a UI prototype with no backend.
 - Fixed: the `mds_id` trigger used to turn an entry saved with no fields (`attributes` = JSON
   `null`) into an array (`[null, {"mds_id": "AS-1"}]`). The API then failed on the whole list
-  (`Input should be a valid dictionary`, `'list' object has no attribute 'items'`). Re-running
-  `migrate_coss_extensions_to_eth.sql` installs the fixed trigger and repairs such rows.
+  (`Input should be a valid dictionary`, `'list' object has no attribute 'items'`). The hook installs
+  the fixed trigger at API start. Rows broken earlier were repaired by the removed migration SQL; if a
+  database still has any (`SELECT count(*) FROM g2p_list_version_values WHERE jsonb_typeof(attributes) = 'array'`),
+  run its section 2b once (`git show 446bba2:data/migrate_coss_extensions_to_eth.sql`).
 - The geo name fallback picks one row when a region has two units with the same name (for example
   "Sululta"). It prefers the one under the right zone, then the lowest P-code.
