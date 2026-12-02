@@ -26,7 +26,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     {
       id: "all-catalogs",
       href: "/datasets?type=catalog",
-      label: "All Catalogs",
+      label: "All Catalogues",
       Icon: Database,
       isActive: pathname.startsWith("/datasets") && typeParam !== "lookup",
     },

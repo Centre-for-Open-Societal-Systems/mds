@@ -66,16 +66,18 @@ certification) or `lookup` (a reference list such as gender or crop category).
 
 ## 3. UI features, screen by screen
 
+On-screen text uses the British spelling **Catalogue** (as the core UI does and as Ethiopian English usage follows). Internal values stay `catalog`: `table_type`, `?type=catalog` links and translation keys.
+
 | Screen (URL) | Component | What the extension adds |
 |---|---|---|
 | Sidebar | `components/Sidebar.tsx` | Home, **All Catalogs** (`/datasets?type=catalog`), **All Lookups** (`/datasets?type=lookup`), Geography, Integrations, Activity. On a list page the highlighted item follows the list's Table Type (the page adds `?type=` to the address) |
-| Home (`/`) | `features/home/components/CatalogueOverview.tsx` | Catalog counts and search go to All Catalogs |
+| Home (`/`) | `features/home/components/CatalogueOverview.tsx` | Catalogue counts and search go to All Catalogues |
 | All Catalogs / All Lookups (`/datasets?type=…`) | `features/attributes/components/AttributeListExplorer.tsx` | Lists filtered by type; theme filter, search, page size; top-only pagination; only never-published lists can be deleted |
 | List page (`/datasets/<LIST>`) | `AttributeDetail.tsx` | Version selector, draft lifecycle, values, schema editor ("Add Fields & Rules"), history, diff. **Data Source** label (`features/catalogue/dataSource.ts`). Back link returns to the list's own type. A list that was never published and has no open draft (its first draft was discarded or rejected) shows **"never been published"** with **Start a draft** and **Delete** instead of an error. Creating a list makes the empty container at once; only its versions need approval |
 | Values table | `AttributeValuesView.tsx` | Same layout for every list: No., ID (`mds_id`), Code, Name, **one column per schema field** (none for a list without fields, never a generic "Fields" column, and fields not in the schema are not columns), Sort Order, **Certification** (catalogs only, any letter case), Status. "ES code" header on the crop list; search across code, name and attributes; retire values in the draft |
 | Row detail drawer | `RowDetailDrawer.tsx` | All attributes of one value (schema fields first), raw JSON with copy, **Edit catalog** button |
 | Add / edit value | `AttributeValueDialog.tsx` | Fields from the schema only; a list without fields shows a hint instead of a free JSON box (stored fields are kept). **Certification Status** select on every catalog, offering the schema's own enum (`features/catalogue/certification.ts`; new values start UNCERTIFIED). `mds_id` is never sent (the database assigns it) |
-| New list / edit list | `AttributeDialog.tsx` | **Table Type** select (Catalog / Lookup); Group is saved in lower case |
+| New list / edit list | `AttributeDialog.tsx` | **Table Type** select (Catalogue / Lookup); Group is saved in lower case. **Group suggestions** are every group already used by any catalogue or lookup (published or not) plus `core` and `agriculture` (`features/catalogue/groups.ts`), so a new group shows up for every list after it is saved |
 | Import CSV (draft only) | `CsvImportDialog.tsx` + `features/attributes/csvImport.ts` | Bulk add or update values in the open draft. Rules in section 4 |
 | Geography (`/geo-locations`) | `features/geo/components/*` | Tree and table explorer, flat unit browser (search by P-code or name), **geo unit detail drawer** and **unit dialog** with P-code, admin names and codes, lat/long and shape fields; upload/download boundaries |
 | Integrations (`/integrations`) | `features/integrations/*` | **Prototype only.** Sync settings and "Sync now" are kept in the browser's `localStorage` and the sync is simulated; nothing is sent to the API or to an external system |
@@ -198,7 +200,7 @@ Run after the ETH pack is loaded, in this order. Each file is one transaction an
 
 | Command | What it covers | Where it runs |
 |---|---|---|
-| `tests/run.sh ui` | `tests/ui/*.test.ts`: catalog/lookup rule, CSV import rules, certification dropdown and badge, Data Source label | `node:22-alpine` |
+| `tests/run.sh ui` | `tests/ui/*.test.ts`: catalog/lookup rule, CSV import rules, certification dropdown and badge, Data Source label, Group suggestions | `node:22-alpine` |
 | `tests/run.sh api` | `tests/api/test_sitecustomize.py`: settings preload (PR #22), table_type rules and storage, Group-only edits, `get_list` passthrough, validation, geo attributes, standalone checker identity, both hook copies identical | the official `openg2p/master-data-api` image (override with `API_IMAGE=…`) |
 | `tests/run.sh sql` | Runs the three SQL files twice on a throwaway copy of the local database. Checks the result after the first run, then that the second run changes nothing | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |

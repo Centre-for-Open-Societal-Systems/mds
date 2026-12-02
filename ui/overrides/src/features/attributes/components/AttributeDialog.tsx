@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import Button from "@/components/Button";
 import { toast } from "react-toastify";
@@ -10,6 +10,8 @@ import { PublicationFields, type PublicationValue } from "@/features/catalogue/c
 import { useCatalogueConfig } from "@/features/catalogue/hooks";
 import { ErrorBox, Field, Modal, inputClass, textareaClass } from "@/features/catalogue/components/ui";
 import { resolveTableType } from "@/features/catalogue/classification";
+import { groupOptions } from "@/features/catalogue/groups";
+import { useCatalogueLists } from "../hooks";
 import type { ListAndDraftResponse, ListSummary } from "@/features/catalogue/types";
 
 type AttributeDialogProps = {
@@ -56,6 +58,9 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
         licenceLabel: attribute?.licence_label ?? "",
     });
     const { config } = useCatalogueConfig();
+    // Group suggestions: every group already used by a catalogue or lookup (new ones included).
+    const { allLists } = useCatalogueLists();
+    const groups = useMemo(() => groupOptions(allLists), [allLists]);
     const [changeNote, setChangeNote] = useState("");
     const [error, setError] = useState("");
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -144,17 +149,18 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
                     placeholder={t("cat_theme_placeholder")}
                 />
                 <datalist id="dataset-theme-options">
-                    <option value="core" />
-                    <option value="agriculture" />
+                    {groups.map((g) => (
+                        <option key={g} value={g} />
+                    ))}
                 </datalist>
             </Field>
-            <Field label={t("table_type") || "Table Type"} hint="Set whether this dataset is a Catalog entity or a Lookup reference table.">
+            <Field label={t("table_type") || "Table Type"} hint="Set whether this dataset is a Catalogue entity or a Lookup reference table.">
                 <select
                     value={tableType}
                     onChange={(e) => setTableType(e.target.value)}
                     className={inputClass}
                 >
-                    <option value="catalog">Catalog</option>
+                    <option value="catalog">Catalogue</option>
                     <option value="lookup">Lookup</option>
                 </select>
             </Field>

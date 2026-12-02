@@ -96,10 +96,10 @@ export default function IntegrationsList() {
                 <div>
                     <div className="flex items-center gap-2.5">
                         <RefreshCw size={22} className="text-[#ED7C22]" />
-                        <h1 className="text-[22px] font-semibold text-black">Integration Catalogs</h1>
+                        <h1 className="text-[22px] font-semibold text-black">Integration Catalogues</h1>
                     </div>
                     <p className="text-[13px] text-gray-500 mt-1">
-                        Configure external API endpoints (e.g. Ethioseed), sync schedules, and monitor sync status for core catalogs and geography levels.
+                        Configure external API endpoints (e.g. Ethioseed), sync schedules, and monitor sync status for core catalogues and geography levels.
                     </p>
                 </div>
 
@@ -108,7 +108,7 @@ export default function IntegrationsList() {
                         {(
                             [
                                 { key: "all", label: "All" },
-                                { key: "catalog", label: "Catalogs" },
+                                { key: "catalog", label: "Catalogues" },
                                 { key: "geography", label: "Geography" },
                             ] as const
                         ).map((opt) => (
@@ -138,7 +138,7 @@ export default function IntegrationsList() {
                                 setSearchText(e.target.value);
                                 setPage(1);
                             }}
-                            placeholder="Search catalogs..."
+                            placeholder="Search catalogues..."
                             className="h-9.5 w-60 rounded-[10px] border border-[#F7BA2D] bg-white pl-3.5 pr-9 text-[15px] text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#F7BA2D]/40"
                         />
                         <Search size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-500" />
@@ -186,7 +186,7 @@ export default function IntegrationsList() {
                             <thead>
                                 <tr>
                                     <th className={th} style={{ width: "5%" }}>{t("col_no")}</th>
-                                    <th className={th} style={{ width: "21%" }}>Catalog / Level</th>
+                                    <th className={th} style={{ width: "21%" }}>Catalogue / Level</th>
                                     <th className={th} style={{ width: "10%" }}>Type</th>
                                     <th className={th} style={{ width: "11%" }}>Source</th>
                                     <th className={th} style={{ width: "18%" }}>Endpoint</th>
@@ -234,7 +234,7 @@ export default function IntegrationsList() {
                                                                 : "bg-blue-50 text-blue-800 border-blue-200"
                                                         }`}
                                                     >
-                                                        {isCat ? "Catalog" : "Geography"}
+                                                        {isCat ? "Catalogue" : "Geography"}
                                                     </span>
                                                 </td>
                                                 <td className="py-2.5 px-4 align-middle text-[14px] text-gray-800 truncate">
