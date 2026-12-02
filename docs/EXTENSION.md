@@ -196,11 +196,11 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 |---|---|---|
 | `tests/run.sh ui` | `tests/ui/*.test.ts`: catalog/lookup rule, CSV import rules, certification dropdown and badge, Data Source label, Group suggestions | `node:22-alpine` |
 | `tests/run.sh api` | `tests/api/test_sitecustomize.py`: settings preload (PR #22), table_type rules and storage, Group-only edits, `get_list` passthrough, validation, geo attributes, standalone checker identity, both hook copies identical | the official `openg2p/master-data-api` image (override with `API_IMAGE=…`) |
-| `tests/run.sh sql` | Runs the three SQL files twice on a throwaway copy of the local database. Checks the result after the first run, then that the second run changes nothing | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
+| `tests/run.sh sql` | `tests/sql/test_hook_triggers.sh`: installs the hook's `mds_id` and certification triggers on a throwaway copy of the local database and checks them (JSON-null save, new value, next version, catalogue vs lookup) | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |
 
 Run `ui` and `api` before every merge that touches `ui/overrides/` or `sitecustomize.py`, and `api`
-again after changing the API image tag. Run `sql` after any change under `data/`.
+again after changing the API image tag. Run `sql` and `e2e` after changing the triggers in `sitecustomize.py`.
 
 ## 9. Known limitations
 
