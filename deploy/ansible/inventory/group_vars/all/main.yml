@@ -161,15 +161,8 @@ mds_seed_load: [geo, codelists]     # add "samples" for demo people (not in prod
 mds_seed_publish_initial: true
 mds_seed_auto_publish: false
 mds_seed_owner_org: ""
-# COSS extension SQL applied after the pack load (idempotent SQL in data/).
-# Looked up in files/catalog-scripts/data/ (shipped by Jenkins), then the repo's data/.
-# Reference data is NOT seeded with SQL: lists, schemas and values come from the pack JSON, and
-# the mds_id / certification triggers and table_type come with the API hook (sitecustomize.py).
-# Never add data SQL here: new lists, fields and values go in the pack JSON.
-mds_seed_extensions: true
-mds_seed_extension_sql:
-  - location_catalog/01_add_geo_unit_fields.sql   # geo unit attributes (pcode, lat/long, admin names)
-mds_seed_cleanup_legacy: false            # true: first delete old *_CATALOG lists (cleanup_coss_local_catalogs.sql)
+# No SQL runs after the pack load: new lists, fields and values go in the pack JSON
+# (openg2p-data scripts/packs/eth_oan_additions/), never as SQL.
 
 # Any other env from docker-compose.yml goes here (non-secret).
 mds_api_extra_env: {}

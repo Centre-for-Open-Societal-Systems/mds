@@ -46,9 +46,6 @@ The pack JSON already holds the COSS additions: Gen1 codes, the Ethio-Seed / MoA
 **Geography** is not a list. Regions, zones and woredas live in the native geography tables
 (`g2p_geo_version_units`, `g2p_geo_level_values`) and are shown under **Geography**.
 
-> Older databases may still hold the earlier client-script lists (`CROP_CATALOG`, `SEED_CATALOG`,
-> `LIVESTOCK_CATALOG`, `ADMIN_*_CATALOG`, …). Remove them with `data/cleanup_coss_local_catalogs.sql`.
-
 ---
 
 ## Quick Start: Local Development Setup
@@ -94,12 +91,9 @@ docker compose ps
 1. Start the API once, so its migration (with the hook) creates the tables, the extension columns and
    the `mds_id` / certification triggers.
 2. Load the ETH-OAN country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`,
-   `--pack <openg2p-data>/packs/ETH-OAN --load geo,codelists --domains agriculture`).
-3. Add the geo unit fields (idempotent, safe to re-run):
-
-```bash
-docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/location_catalog/01_add_geo_unit_fields.sql
-```
+   `--pack <openg2p-data>/packs/ETH-OAN --load geo,codelists --domains agriculture`). Nothing else:
+   no SQL runs after it. Geo units carry no extra attributes from seeding; the UI can still record
+   them by hand.
 
 ### 6. Access the Application
 Open your browser:
@@ -171,7 +165,7 @@ docker compose up -d --build
 ```
 
 ### 5. Run Database Migration & Catalog Seeding
-Load the ETH-OAN pack, then apply `data/location_catalog/01_add_geo_unit_fields.sql` as in Quick Start step 5.
+Load the ETH-OAN pack as in Quick Start step 5; no SQL runs after it.
 For Kubernetes deployments, see `deploy/ansible/files/catalog-scripts/README.md`.
 
 ### 6. Reverse Proxy & SSL Configuration (Nginx Example)

@@ -8,16 +8,16 @@ For local setup see [README.md](../README.md). For deployment see [deploy/RUNBOO
 ## 1. The three parts
 
 The official images (`openg2p/master-data-api`, `openg2p/master-data-ui`) are never modified.
-The extension sits on top of them in three layers:
+The extension sits on top of them in two layers; all reference data comes from the ETH-OAN pack:
 
 | Part | Where | How it is applied | What it adds |
 |---|---|---|---|
 | **UI overlay** | `ui/overrides/` | `docker/ui.Dockerfile` copies these files over the upstream UI source before `npm run build` | Catalogs vs lookups, certification column, CSV import, row and geo detail drawers, geo unit attributes in the dialogs, Integrations page |
-| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
-| **SQL** | `data/` (also in openg2p-data `scripts/mds-extensions/`) | Run once with `psql` after the ETH pack is loaded; Ansible `04-seed-catalogs.yml` runs them | `table_type` values, extended list schemas, Ethio-Seed / MoA enrichment, `INPUT_CATALOG`, geo unit P-codes and shapefile fields |
+| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
+| **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 codes, extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
 
 Every part degrades safely: the new UI against an API without the hook shows lists by their
-default type, and the hook against a database without the SQL simply finds no extension data.
+default type, and geo units without `attributes` (none are seeded) show empty fields.
 
 ```
 Browser ──► master-data-ui (Next.js, upstream + ui/overrides)
@@ -163,14 +163,10 @@ The API still runs.
 ## 7. Data and SQL
 
 Reference data is not seeded with SQL: lists, schemas and values (Gen1 codes, Ethio-Seed / MoA
-fields, `INPUT_CATALOG`, `certification_status`) are in the ETH-OAN pack JSON; `table_type` and the
-`mds_id` / certification triggers come with the hook. What is left runs after the pack load; each
-file is one transaction and is safe to re-run (proved by `tests/run.sh sql`).
-
-| File (mds repo) | openg2p-data copy | What it does |
-|---|---|---|
-| `data/location_catalog/01_add_geo_unit_fields.sql` | `03_add_geo_unit_fields.sql` | P-code, admin names and codes, lat/long and shape fields on every geo unit. Name matches only within the same region |
-| `data/cleanup_coss_local_catalogs.sql` | — | Opt-in (`mds_seed_cleanup_legacy`): removes the old `*_CATALOG` lists of the earlier client scripts |
+fields, `INPUT_CATALOG`, `certification_status`) are in the ETH-OAN pack JSON, built from
+openg2p-data `scripts/packs/eth_oan_additions/`. `table_type` and the `mds_id` / certification
+triggers come with the hook. No SQL runs after the pack load, and geo units get no seeded
+`attributes` (the UI can still record them by hand).
 
 **Extension attributes on values**
 
