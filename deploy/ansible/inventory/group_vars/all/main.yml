@@ -148,21 +148,27 @@ mds_api_minio_env_names:
   bucket: MASTER_DATA_API_BOUNDARY_S3_BUCKET
 
 # --- Catalog seeding (playbook 04, official country-pack loader) -----------------
-# Loads code lists + administrative geography from github.com/OpenG2P/openg2p-data packs.
+# Loads code lists + administrative geography from the country pack baked into mds_seed_image.
 # First load of each list / the geography is published as v1; later runs with a changed
 # pack leave DRAFTs for approval (or publish at once with mds_seed_auto_publish - dev only).
-mds_seed_country_pack: ETH          # ETH (Ethiopia, CC BY-IGO attribution) or XKM (fictitious)
+# ETH-OAN (Centre-for-Open-Societal-Systems/openg2p-data packs/ETH-OAN) holds all COSS reference
+# data: Gen1-aligned codes, Ethio-Seed / MoA enrichment, INPUT_CATALOG. It is only in the COSS
+# seed image (<registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build>), never
+# in OpenG2P's openg2p/master-data-db-seed. Jenkins: pass that image as UPSTREAM_SEED.
+mds_seed_country_pack: ETH-OAN      # ETH-OAN (COSS), ETH (OpenG2P's Ethiopia) or XKM (fictitious)
 mds_seed_domains: [agriculture]     # themes loaded with the core lists (crops, livestock, ...)
 mds_seed_load: [geo, codelists]     # add "samples" for demo people (not in production)
 mds_seed_publish_initial: true
 mds_seed_auto_publish: false
 mds_seed_owner_org: ""
-# COSS extensions applied after the pack load, in this order (idempotent SQL in data/).
+# COSS extension SQL applied after the pack load (idempotent SQL in data/).
 # Looked up in files/catalog-scripts/data/ (shipped by Jenkins), then the repo's data/.
+# Reference data is NOT seeded with SQL: lists, schemas and values come from the pack JSON, and
+# the mds_id / certification triggers and table_type come with the API hook (sitecustomize.py).
+# seed_input_catalog.sql and migrate_coss_extensions_to_eth.sql are only for an old database
+# that was seeded before ETH-OAN carried that data; do not add them back here.
 mds_seed_extensions: true
 mds_seed_extension_sql:
-  - seed_input_catalog.sql                # INPUT_CATALOG (not in the ETH pack)
-  - migrate_coss_extensions_to_eth.sql    # table_type, mds_id trigger, schemas, enrichments
   - location_catalog/01_add_geo_unit_fields.sql   # geo unit attributes (pcode, lat/long, admin names)
 mds_seed_cleanup_legacy: false            # true: first delete old *_CATALOG lists (cleanup_coss_local_catalogs.sql)
 

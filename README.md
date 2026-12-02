@@ -227,9 +227,14 @@ All customized UI code lives in `ui/overrides/`:
   ```
 
 ### Adding New Catalogs or Lookups
-- **Extending an ETH pack list** (new fields, enrichment): add the schema change and value updates to `data/migrate_coss_extensions_to_eth.sql`. Keep the change idempotent and target the ETH list id (e.g. `CROP_COMMODITY`, never a new `*_CATALOG` copy).
-- **A list the ETH pack does not have**: add a standalone idempotent seed file like `data/seed_input_catalog.sql`. Set `table_type` to `catalog` or `lookup`, and add its prefix to `g2p_mds_prefix_for_list` if it needs `mds_id`s.
-- Re-run the SQL file against the database (Quick Start step 5).
+Reference data is seeded **only from the country pack JSON**, never with SQL. The pack is
+`Centre-for-Open-Societal-Systems/openg2p-data`, `packs/ETH-OAN/` (`codelists/*.json`, `domains/agriculture/*.json`).
+- **New field (column) on an existing list**: add it to the list's `attribute_schema.properties` (JSON Schema; `x-list-ref` for a code of another list) and the value to each entry's `attributes`, in that list's JSON file.
+- **New values**: add entries to `values` (`value_id`, `value_code`, `value_display`, `sort_order`, `attributes`). Never change a published code; Gen1 codes are kept as they are.
+- **A new list**: a new JSON file in `domains/agriculture/` (or `codelists/`) with a unique `attribute_id`. A catalogue (rather than a lookup) also needs its code in `_DEFAULT_CATALOG_CODES` in `sitecustomize.py`, and a prefix in `g2p_mds_prefix_for_list` for readable `mds_id`s.
+- Run `python3 scripts/packs/validate_pack.py packs/ETH-OAN`, open a PR to openg2p-data `develop`. Its build publishes the seed image; the next seed run (`04-seed-catalogs.yml`) opens a DRAFT for every changed list, approved in the UI (maker-checker).
+- Database structure (columns, triggers) is code, not seed data: it lives in the API hook (`sitecustomize.py`), installed with the API's migration.
+- `data/seed_input_catalog.sql` and `data/migrate_coss_extensions_to_eth.sql` are legacy: their content is in ETH-OAN now, and the deploy no longer runs them.
 
 ### Geography Boundaries (MinIO & GeoJSON)
 Under **Geography → Boundaries**:

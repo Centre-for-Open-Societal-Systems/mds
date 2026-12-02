@@ -200,11 +200,11 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
         string(name: 'UPSTREAM_UI_REF', defaultValue: '8ca7f136f38ed17f124ed77d2b697c36c72d11a0', trim: true,
                description: 'deploy: OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (develop.130)')
         string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:0.0.0-develop.130', trim: true,
-               description: 'deploy: official seed (country-pack loader) image to re-publish in ECR')
+               description: 'deploy: seed (country-pack loader) image to re-publish in ECR. To seed (SEED_AFTER_DEPLOY) it must be the COSS image with the ETH-OAN pack: <registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build> (dist/image.json of the openg2p-data develop build)')
         booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
                      description: 'deploy: run backup.yml first')
         booleanParam(name: 'SEED_AFTER_DEPLOY', defaultValue: false,
-                     description: 'deploy: run 04-seed-catalogs (official ETH pack; unchanged lists are skipped, changed ones become DRAFTs)')
+                     description: 'deploy: run 04-seed-catalogs (COSS ETH-OAN pack from UPSTREAM_SEED; unchanged lists are skipped, changed ones become DRAFTs)')
     }
 
     environment {
@@ -226,6 +226,11 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                         if (!(img ==~ /^[A-Za-z0-9._\/:@-]+$/)) {
                             error "Invalid image reference: '${img}'"
                         }
+                    }
+                    // ETH-OAN (all COSS reference data) is only in the COSS seed image; OpenG2P's
+                    // image would fail the seed job with "pack not found" after the deploy.
+                    if (mode() == 'deploy' && params.SEED_AFTER_DEPLOY && !params.UPSTREAM_SEED.contains('/eoan/openg2p-data/master-data-db-seed:')) {
+                        error "SEED_AFTER_DEPLOY loads the ETH-OAN pack, which only the COSS seed image has: set UPSTREAM_SEED to <registry>/eoan/openg2p-data/master-data-db-seed:<tag>, not '${params.UPSTREAM_SEED}'"
                     }
                     if (!(upstreamUiRef() ==~ /^[0-9a-f]{7,40}$/)) {
                         error "UPSTREAM_UI_REF must be a commit SHA, not '${upstreamUiRef()}'"
