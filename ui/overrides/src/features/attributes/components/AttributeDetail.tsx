@@ -122,14 +122,14 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
         } else if (effectiveSelected !== "draft") {
             setChosen("draft");
         } else {
-            toast.info("Catalog is already in editable draft mode.");
+            toast.info("Catalogue is already in editable draft mode.");
         }
     };
 
     const backBar = (title?: string) => {
         const isLookup = list ? !isCatalogDataset(list) : false;
         const backUrl = isLookup ? "/datasets?type=lookup" : "/datasets?type=catalog";
-        const backLabel = isLookup ? "All Lookups" : "All Catalogs";
+        const backLabel = isLookup ? "All Lookups" : "All Catalogues";
         return (
             <div className="flex items-center gap-2 mb-4">
                 <button
@@ -183,7 +183,7 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
     // forward instead of the API's "no published version in effect" error.
     const neverPublished = !versions.some((v) => v.status === "PUBLISHED");
     if (neverPublished && !draft) {
-        const typeLabel = isCatalogDataset(list) ? "catalog" : "lookup";
+        const typeLabel = isCatalogDataset(list) ? "catalogue" : "lookup";
         const proceedDelete = async () => {
             setDeleting(true);
             const result = await deleteList("/api/attributes/delete-attribute", {
@@ -364,10 +364,10 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                                             type="button"
                                             onClick={() => setEditOpen(true)}
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 text-[13px] font-medium transition-colors cursor-pointer"
-                                            title="Catalog settings"
+                                            title="Catalogue settings"
                                         >
                                             <Settings size={15} />
-                                            <span>{t("cat_edit_list") || "Catalog settings"}</span>
+                                            <span>{t("cat_edit_list") || "Catalogue settings"}</span>
                                         </button>
                                     ) : null}
                                 </div>

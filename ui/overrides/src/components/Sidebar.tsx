@@ -56,7 +56,7 @@ export default function Sidebar() {
     },
     {
       id: "all-catalogs",
-      label: "All Catalogs",
+      label: "All Catalogues",
       href: "/datasets?type=catalog",
       Icon: Database,
       isActive: pathname.startsWith("/datasets") && typeParam !== "lookup",

@@ -166,7 +166,7 @@ export default function RowDetailDrawer({
                                 className="inline-flex items-center gap-2 px-4 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-xs"
                             >
                                 <Edit3 size={16} />
-                                <span>{t("cat_open_draft") || "Edit catalog"}</span>
+                                <span>{t("cat_open_draft") || "Edit catalogue"}</span>
                             </button>
                         ) : null}
                     </div>

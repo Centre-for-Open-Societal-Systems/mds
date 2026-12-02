@@ -245,8 +245,8 @@ export default function AttributeValuesView({
                             type="button"
                             onClick={onEditSettings}
                             className="inline-flex items-center justify-center p-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 hover:text-black transition-colors cursor-pointer shadow-2xs"
-                            title={t("cat_edit_list") || "Catalog settings"}
-                            aria-label={t("cat_edit_list") || "Catalog settings"}
+                            title={t("cat_edit_list") || "Catalogue settings"}
+                            aria-label={t("cat_edit_list") || "Catalogue settings"}
                         >
                             <Settings size={18} />
                         </button>
@@ -258,7 +258,7 @@ export default function AttributeValuesView({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-2xs"
                         >
                             <Edit3 size={16} />
-                            <span>{t("cat_open_draft") || "Edit catalog"}</span>
+                            <span>{t("cat_open_draft") || "Edit catalogue"}</span>
                         </button>
                     )}
                     <label className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700">

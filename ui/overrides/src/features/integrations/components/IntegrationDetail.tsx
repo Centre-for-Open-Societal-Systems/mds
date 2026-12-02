@@ -144,7 +144,7 @@ export default function IntegrationDetail({ listId }: IntegrationDetailProps) {
                         className="flex items-center gap-2 text-[18px] font-semibold text-black/80 hover:text-black transition-colors cursor-pointer"
                     >
                         <ArrowLeft size={18} />
-                        Integration Catalogs
+                        Integration Catalogues
                     </button>
                     <span className="text-[22px] text-black">&gt;</span>
                     <h1 className="font-semibold text-[18px] text-black">{title}</h1>
@@ -432,7 +432,7 @@ export default function IntegrationDetail({ listId }: IntegrationDetailProps) {
                         <div className="px-5 py-4 border-b border-gray-100">
                             <h2 className="text-[17px] font-semibold text-black">Sync History</h2>
                             <p className="text-[13px] text-gray-500 mt-0.5">
-                                Recent manual and scheduled synchronization runs for this catalog.
+                                Recent manual and scheduled synchronization runs for this catalogue.
                             </p>
                         </div>
 

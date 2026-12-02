@@ -113,7 +113,7 @@ export default function AttributeListExplorer() {
             <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div className="flex flex-wrap items-center gap-4">
                     <h1 className="font-semibold text-[24px] text-black">
-                        {activeType === "lookup" ? "All Lookups" : "All Catalogs"}
+                        {activeType === "lookup" ? "All Lookups" : "All Catalogues"}
                     </h1>
                     <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg">
                         <button
@@ -125,7 +125,7 @@ export default function AttributeListExplorer() {
                             }}
                             className={`px-3 py-1 text-[13px] font-semibold rounded-md transition-colors cursor-pointer ${activeType === "catalog" ? "bg-white text-black shadow-xs" : "text-gray-500 hover:text-black"}`}
                         >
-                            Catalogs
+                            Catalogues
                         </button>
                         <button
                             type="button"

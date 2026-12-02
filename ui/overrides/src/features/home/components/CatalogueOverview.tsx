@@ -200,7 +200,7 @@ export default function CatalogueOverview() {
             const item: PendingItem = {
                 key: `list:${l.list_id}`,
                 label: label(l),
-                sub: `${isCatalogItem(l) ? "Catalog" : "Lookup"} · v${l.open_draft_version_no}`,
+                sub: `${isCatalogItem(l) ? "Catalogue" : "Lookup"} · v${l.open_draft_version_no}`,
                 href: datasetHref(l.list_id),
                 status: l.open_draft_status,
                 canAct:
@@ -344,7 +344,7 @@ export default function CatalogueOverview() {
                                 }`}
                             >
                                 <Database size={15} className={overviewType === "catalog" ? "text-[#ED7C22]" : ""} />
-                                <span>Catalogs</span>
+                                <span>Catalogues</span>
                                 <span className="rounded-full bg-[#f4bb1b]/25 px-2 py-0.5 text-[12px] text-black">
                                     {catalogLists.length}
                                 </span>
@@ -378,7 +378,7 @@ export default function CatalogueOverview() {
                                 className="flex items-center gap-1 whitespace-nowrap text-[14px] font-medium text-[#ED7C22] hover:underline"
                             >
                                 {overviewType === "catalog"
-                                    ? `All ${catalogLists.length} catalogs`
+                                    ? `All ${catalogLists.length} catalogues`
                                     : `All ${lookupLists.length} lookups`}
                                 <ArrowRight size={14} />
                             </Link>
