@@ -17,7 +17,7 @@
 //      the references with digests are archived as oan-images.txt.
 //   3. refreshes the "ecr-pull" secret on the cluster so it can PULL from ECR
 //      (ci/ecr-pull-secret.sh; ECR tokens last 12h, so a timer refreshes it every 6h too)
-//   4. backs up, ships the catalog scripts + data/, and runs the Ansible playbooks on
+//   4. backs up and runs the Ansible playbooks on
 //      the server with the ECR image references: 03-deploy-mds.yml -> verify.yml,
 //      then an HTTPS smoke test
 //
@@ -335,25 +335,6 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
 ansible-playbook playbooks/backup.yml -e mds_env=${targetEnv()} \$V
 ls -1t artifacts/backups/${targetEnv()}/*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
 """)
-            }
-        }
-
-        stage('Ship catalog files') {
-            when { expression { mode() == 'deploy' } }
-            steps {
-                // data/ (extension SQL) goes to catalog-scripts/data/; 04-seed-catalogs.yml applies it after the pack load.
-                // The sidebar is baked into the UI image, so it is not shipped as a hook.
-                withSsh {
-                    sh '''
-                        tar -czf - data \
-                        | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" '
-                            set -e
-                            A=~/MDS-service/ansible/files/catalog-scripts
-                            mkdir -p "$A"
-                            tar -xzf - -C "$A"
-                            find "$A" -type f \\( -name "*.py" -o -name "*.sql" \\) -exec sed -i "s/\\r$//" {} +'
-                    '''
-                }
             }
         }
 

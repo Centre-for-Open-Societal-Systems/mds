@@ -2,13 +2,12 @@
 # Load reference catalogs (code lists, agriculture theme, geography) with the official
 # OpenG2P country-pack loader. Safe to re-run: unchanged lists are skipped, changed
 # lists become DRAFTs for approval (see mds_seed_* in group_vars).
-# Then applies the COSS extension SQL (mds_seed_extension_sql: INPUT_CATALOG, table_type,
-# mds_id trigger, schemas, enrichments, geo unit attributes). Skipped when neither codelists
-# nor geo is loaded. All files are idempotent.
+# All reference data comes from the pack (ETH-OAN: Gen1 codes, Ethio-Seed / MoA fields,
+# INPUT_CATALOG); no SQL runs after it. table_type and the mds_id / certification triggers
+# come with the API hook (sitecustomize.py), installed by the API's migration.
 # Usage:
 #   ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=develop
 #   ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=develop -e '{"mds_seed_load":["geo"]}'
-#   ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=staging -e mds_seed_cleanup_legacy=true   # also drop old *_CATALOG lists
 - name: Seed reference catalogs (code lists, agriculture, geography)
   hosts: kube_control[0]
   become: true
@@ -58,49 +57,6 @@
       ansible.builtin.fail:
         msg: "Seed job failed - see the log above and: kubectl -n {{ mds_namespace }} describe job mds-seed"
       when: seed_job is failed
-
-    - name: Apply COSS extension SQL on top of the pack lists
-      when:
-        - mds_seed_extensions | bool
-        - mds_seed_load | intersect(['codelists', 'geo']) | length > 0
-      block:
-        - name: Staging dir for extension SQL
-          ansible.builtin.tempfile:
-            state: directory
-            suffix: mds-seed-sql
-          register: ext_sql_dir
-
-        - name: Copy extension SQL to the control node
-          ansible.builtin.copy:
-            src: "{{ lookup('ansible.builtin.first_found', {'files': [item], 'paths': [playbook_dir ~ '/../files/catalog-scripts/data', playbook_dir ~ '/../../../data']}) }}"
-            dest: "{{ ext_sql_dir.path }}/{{ '%02d' | format(idx) }}-{{ item | basename }}"
-            mode: "0644"
-          loop: "{{ (['cleanup_coss_local_catalogs.sql'] if mds_seed_cleanup_legacy | bool else []) + mds_seed_extension_sql }}"
-          loop_control:
-            index_var: idx
-
-        - name: Run extension SQL (each file is one transaction; stops on the first error)
-          ansible.builtin.shell: |
-            set -euo pipefail
-            for f in $(ls {{ ext_sql_dir.path }}/*.sql | sort); do
-              echo "== $(basename "$f")"
-              kubectl -n {{ mds_namespace }} exec -i mds-postgres-0 -- \
-                psql -v ON_ERROR_STOP=1 -q -U {{ mds_postgres_user }} -d {{ mds_postgres_db }} < "$f"
-            done
-          args:
-            executable: /bin/bash
-          register: ext_sql
-          changed_when: true
-
-        - name: Extension SQL output
-          ansible.builtin.debug:
-            msg: "{{ ext_sql.stdout_lines + ext_sql.stderr_lines }}"
-      always:
-        - name: Remove staged extension SQL
-          ansible.builtin.file:
-            path: "{{ ext_sql_dir.path }}"
-            state: absent
-          when: ext_sql_dir.path is defined
 
     - name: Catalogue contents
       ansible.builtin.command: >-

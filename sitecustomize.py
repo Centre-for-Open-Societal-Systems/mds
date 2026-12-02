@@ -307,7 +307,7 @@ END $$
 
 # Structure the list values need, installed with the API's migration (before any seed job runs),
 # so seed data itself stays in the country pack JSON (openg2p-data packs/ETH-OAN) and no data SQL is
-# needed. Same definitions as data/migrate_coss_extensions_to_eth.sql sections 2 and 11.
+# needed (these replace the removed data/migrate_coss_extensions_to_eth.sql sections 2 and 11).
 #  - mds_id: every list value gets a stable id "<prefix>-<n>" (kept across versions, never reused).
 #  - certification_status: a value inserted into a catalogue without one (pack loader, API sync)
 #    is CERTIFIED; values added in the UI send their own status (new ones default to UNCERTIFIED).

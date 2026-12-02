@@ -282,7 +282,6 @@ The README describes the standalone stack but does not contain these artifacts. 
 | 5 | Env var names the API uses for DB host/port/name/user/password and MinIO | `mds_api_db_env_names`, `mds_api_minio_env_names` |
 | 6 | Any other env vars on api/ui services, **especially the UI's Master Data API URL variable**. In Kubernetes, set it to `http://mds-api:8000` for server-side calls, or `https://<api-host>` if the browser calls the API directly | `mds_api_extra_env`, `mds_ui_extra_env` (secrets → see §7.3) |
 | 7 | `mock_iam.js`, `patch_ui.js`, `patch_api.py`, `customize_sidebar.js`, `reorder_sidebar.js` | `ansible/files/mds-hooks/` |
-| 8 | `data/seed_input_catalog.sql`, `data/migrate_coss_extensions_to_eth.sql` (shipped by Jenkins) | `ansible/files/catalog-scripts/data/` |
 
 Find the image's original start command (needed because the hooks must run **before** the app starts):
 
