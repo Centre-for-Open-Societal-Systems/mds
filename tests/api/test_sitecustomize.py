@@ -276,7 +276,7 @@ def test_no_core_statement_is_changed_or_replaced(hook):
     patched = list(__import__("openg2p_gen2_master_data.catalogue_sql", fromlist=["x"]).catalogue_statements())
     assert patched[: len(statements)] == statements
     added = patched[len(statements):]
-    assert added == hook._EXT_GEO_ATTR_TRIGGER_SQL
+    assert added == [*hook._EXT_GEO_ATTR_TRIGGER_SQL, *hook._EXT_LIST_VALUE_TRIGGER_SQL]
     for extra in added:
         assert "g2p_catalogue_" not in extra.split("RETURNS")[0], "no core function name is (re)defined"
 

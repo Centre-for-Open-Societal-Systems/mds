@@ -167,8 +167,8 @@ Run after the ETH pack is loaded, in this order. Each file is one transaction an
 
 | File (mds repo) | openg2p-data copy | What it does |
 |---|---|---|
-| `data/seed_input_catalog.sql` | `scripts/mds-extensions/01_seed_input_catalog.sql` | Creates `INPUT_CATALOG` (11 agricultural inputs, type catalog) |
-| `data/migrate_coss_extensions_to_eth.sql` | `02_migrate_coss_extensions_to_eth.sql` | `table_type` for all lists, the `mds_id` trigger and counters, extended schemas, Ethio-Seed / MoA enrichment of crops, seed varieties, livestock and the related lookups |
+| `data/seed_input_catalog.sql` | `scripts/mds-extensions/01_seed_input_catalog.sql` | **Legacy, not deployed.** `INPUT_CATALOG` is `packs/ETH-OAN/domains/agriculture/input_catalog.json` |
+| `data/migrate_coss_extensions_to_eth.sql` | `02_migrate_coss_extensions_to_eth.sql` | **Legacy, not deployed.** Extended schemas and Ethio-Seed / MoA enrichment are in the ETH-OAN list JSON; the `mds_id` and certification triggers are installed by the hook; `table_type` defaults by code in the hook |
 | `data/location_catalog/01_add_geo_unit_fields.sql` | `03_add_geo_unit_fields.sql` | P-code, admin names and codes, lat/long and shape fields on every geo unit. Name matches only within the same region |
 | `data/cleanup_coss_local_catalogs.sql` | `cleanup_coss_local_catalogs.sql` | Optional: removes the old `*_CATALOG` lists of the earlier client scripts |
 
