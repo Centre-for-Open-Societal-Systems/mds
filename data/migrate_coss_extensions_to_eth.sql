@@ -6,10 +6,12 @@ BEGIN;
 
 ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type VARCHAR(20);
 
--- 1. Set independent catalog vs lookup table_type
+-- 1. Set independent catalog vs lookup table_type, only where none is set yet: a type chosen
+--    in the UI ("Table Type") is never overwritten by a re-run.
 UPDATE g2p_attributes
 SET table_type = 'catalog'
-WHERE attribute_id IN ('CROP_COMMODITY', 'SEED_VARIETY', 'LIVESTOCK_BREED', 'INPUT_CATALOG');
+WHERE table_type IS NULL
+  AND attribute_id IN ('CROP_COMMODITY', 'SEED_VARIETY', 'LIVESTOCK_BREED', 'INPUT_CATALOG');
 
 UPDATE g2p_attributes
 SET table_type = 'lookup'
@@ -49,8 +51,11 @@ DECLARE
     v_prefix   text;
     v_seq      integer;
 BEGIN
-    IF TG_OP = 'UPDATE' AND (OLD.attributes->>'mds_id') IS NOT NULL AND (OLD.attributes->>'mds_id') <> '' THEN
-        NEW.attributes := COALESCE(NEW.attributes, '{}'::jsonb) || jsonb_build_object('mds_id', OLD.attributes->>'mds_id');
+    -- attributes may arrive as SQL NULL or as JSON null (the UI sends null for an entry
+    -- with no fields). Never concatenate onto a non-object: 'null'::jsonb || '{..}' is an
+    -- ARRAY ([null, {"mds_id": ...}]), which the API cannot read (500 on the whole list).
+    IF TG_OP = 'UPDATE' AND jsonb_typeof(OLD.attributes) = 'object' AND (OLD.attributes->>'mds_id') IS NOT NULL AND (OLD.attributes->>'mds_id') <> '' THEN
+        NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END) || jsonb_build_object('mds_id', OLD.attributes->>'mds_id');
         RETURN NEW;
     END IF;
 
@@ -71,7 +76,7 @@ BEGIN
     END IF;
 
     IF v_existing IS NOT NULL AND v_existing <> '' THEN
-        NEW.attributes := COALESCE(NEW.attributes, '{}'::jsonb) || jsonb_build_object('mds_id', v_existing);
+        NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END) || jsonb_build_object('mds_id', v_existing);
         RETURN NEW;
     END IF;
 
@@ -83,7 +88,7 @@ BEGIN
     DO UPDATE SET last_seq = g2p_list_code_counters.last_seq + 1
     RETURNING last_seq INTO v_seq;
 
-    NEW.attributes := COALESCE(NEW.attributes, '{}'::jsonb) || jsonb_build_object('mds_id', v_prefix || '-' || v_seq::text);
+    NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END) || jsonb_build_object('mds_id', v_prefix || '-' || v_seq::text);
     RETURN NEW;
 END;
 $$;
@@ -96,10 +101,20 @@ CREATE TRIGGER trg_g2p_auto_generate_mds_id
 ALTER TABLE g2p_list_versions DISABLE TRIGGER trg_g2p_list_versions_guard;
 ALTER TABLE g2p_list_version_values DISABLE TRIGGER trg_g2p_list_version_values_guard;
 
+-- 2b. Repair values the earlier trigger turned into arrays ([null, {"mds_id": "AS-1"}]):
+--     merge the array's object elements back into one object.
+UPDATE g2p_list_version_values v
+SET attributes = (
+    SELECT COALESCE(jsonb_object_agg(kv.key, kv.value ORDER BY e.n), '{}'::jsonb)
+    FROM jsonb_array_elements(v.attributes) WITH ORDINALITY AS e(elem, n)
+    CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(e.elem) = 'object' THEN e.elem ELSE '{}'::jsonb END) AS kv
+)
+WHERE jsonb_typeof(v.attributes) = 'array';
+
 -- 3. Update attribute schemas on g2p_attributes and active/open g2p_list_versions
-UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "required": ["category"], "properties": {"es_code": {"type": "string", "title": "Ethio-Seed ID", "description": "Ethio-Seed crop code"}, "category": {"type": "string", "title": "Category", "x-list-ref": "CROP_CATEGORY", "description": "The crop''s group (MoA crop category)"}, "scientific_name": {"type": "string", "title": "Scientific name"}, "known_for": {"type": "string", "title": "Known For"}, "description": {"type": "string", "title": "Description"}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "num_field_inspection_needed": {"type": "integer", "title": "Field Inspections Needed", "minimum": 0}, "isolation_distance": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "seed_demand_trend": {"type": "string", "title": "Ethio-Seed Demand Trend (Qtl)", "description": "Seed demand by budget year and seed class"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'CROP_COMMODITY';
+UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "required": ["category"], "properties": {"es_code": {"type": "string", "title": "Ethio-Seed ID", "description": "Ethio-Seed crop code"}, "category": {"type": "string", "title": "Category", "x-list-ref": "CROP_CATEGORY", "description": "The crop''s group (MoA crop category)"}, "scientific_name": {"type": "string", "title": "Scientific name"}, "known_for": {"type": "string", "title": "Known For"}, "description": {"type": "string", "title": "Description"}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "num_field_inspection_needed": {"type": "integer", "title": "Field Inspections Needed", "minimum": 0}, "isolation_distance": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "seed_demand_trend": {"type": "string", "title": "Ethio-Seed Demand Trend (Qtl)", "description": "Seed demand by budget year and seed class"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'CROP_COMMODITY';
 UPDATE g2p_list_versions v
-SET attribute_schema = '{"type": "object", "required": ["category"], "properties": {"es_code": {"type": "string", "title": "Ethio-Seed ID", "description": "Ethio-Seed crop code"}, "category": {"type": "string", "title": "Category", "x-list-ref": "CROP_CATEGORY", "description": "The crop''s group (MoA crop category)"}, "scientific_name": {"type": "string", "title": "Scientific name"}, "known_for": {"type": "string", "title": "Known For"}, "description": {"type": "string", "title": "Description"}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "num_field_inspection_needed": {"type": "integer", "title": "Field Inspections Needed", "minimum": 0}, "isolation_distance": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "seed_demand_trend": {"type": "string", "title": "Ethio-Seed Demand Trend (Qtl)", "description": "Seed demand by budget year and seed class"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb
+SET attribute_schema = '{"type": "object", "required": ["category"], "properties": {"es_code": {"type": "string", "title": "Ethio-Seed ID", "description": "Ethio-Seed crop code"}, "category": {"type": "string", "title": "Category", "x-list-ref": "CROP_CATEGORY", "description": "The crop''s group (MoA crop category)"}, "scientific_name": {"type": "string", "title": "Scientific name"}, "known_for": {"type": "string", "title": "Known For"}, "description": {"type": "string", "title": "Description"}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "num_field_inspection_needed": {"type": "integer", "title": "Field Inspections Needed", "minimum": 0}, "isolation_distance": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "seed_demand_trend": {"type": "string", "title": "Ethio-Seed Demand Trend (Qtl)", "description": "Seed demand by budget year and seed class"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb
 FROM g2p_attributes a
 WHERE v.list_id = a.attribute_id AND v.list_id = 'CROP_COMMODITY'
   AND (v.version_no = a.current_version_no OR v.status IN ('DRAFT', 'SUBMITTED'));
@@ -118,9 +133,9 @@ FROM g2p_attributes a
 WHERE v.list_id = a.attribute_id AND v.list_id = 'AGRO_ECOLOGICAL_ZONE'
   AND (v.version_no = a.current_version_no OR v.status IN ('DRAFT', 'SUBMITTED'));
 
-UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "required": ["crop"], "properties": {"crop": {"type": "string", "title": "Crop", "x-list-ref": "CROP_COMMODITY"}, "official_name": {"type": "string", "title": "Official name", "description": "Name under which the variety was released"}, "breeding_code": {"type": "string", "title": "Breeding code", "description": "Line or pedigree designation given with the release, e.g. DZ-Cr-387 (RIL-355)"}, "release_year": {"type": "integer", "title": "Release year", "minimum": 1950, "maximum": 2100}, "research_centre": {"type": "string", "title": "Research centre", "description": "Centre or company that released the variety"}, "category": {"type": "string", "title": "Crop Category"}, "release_date": {"type": "string", "title": "Release Date"}, "source": {"type": "string", "title": "Origin / Source"}, "details_url": {"type": "string", "title": "Details URL"}, "num_field_inspections": {"type": "integer", "title": "Field Inspections Required", "minimum": 0}, "isolation_distance_meters": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'SEED_VARIETY';
+UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "required": ["crop"], "properties": {"crop": {"type": "string", "title": "Crop", "x-list-ref": "CROP_COMMODITY"}, "official_name": {"type": "string", "title": "Official name", "description": "Name under which the variety was released"}, "breeding_code": {"type": "string", "title": "Breeding code", "description": "Line or pedigree designation given with the release, e.g. DZ-Cr-387 (RIL-355)"}, "release_year": {"type": "integer", "title": "Release year", "minimum": 1950, "maximum": 2100}, "research_centre": {"type": "string", "title": "Research centre", "description": "Centre or company that released the variety"}, "category": {"type": "string", "title": "Crop Category"}, "release_date": {"type": "string", "title": "Release Date"}, "source": {"type": "string", "title": "Origin / Source"}, "details_url": {"type": "string", "title": "Details URL"}, "num_field_inspections": {"type": "integer", "title": "Field Inspections Required", "minimum": 0}, "isolation_distance_meters": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'SEED_VARIETY';
 UPDATE g2p_list_versions v
-SET attribute_schema = '{"type": "object", "required": ["crop"], "properties": {"crop": {"type": "string", "title": "Crop", "x-list-ref": "CROP_COMMODITY"}, "official_name": {"type": "string", "title": "Official name", "description": "Name under which the variety was released"}, "breeding_code": {"type": "string", "title": "Breeding code", "description": "Line or pedigree designation given with the release, e.g. DZ-Cr-387 (RIL-355)"}, "release_year": {"type": "integer", "title": "Release year", "minimum": 1950, "maximum": 2100}, "research_centre": {"type": "string", "title": "Research centre", "description": "Centre or company that released the variety"}, "category": {"type": "string", "title": "Crop Category"}, "release_date": {"type": "string", "title": "Release Date"}, "source": {"type": "string", "title": "Origin / Source"}, "details_url": {"type": "string", "title": "Details URL"}, "num_field_inspections": {"type": "integer", "title": "Field Inspections Required", "minimum": 0}, "isolation_distance_meters": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb
+SET attribute_schema = '{"type": "object", "required": ["crop"], "properties": {"crop": {"type": "string", "title": "Crop", "x-list-ref": "CROP_COMMODITY"}, "official_name": {"type": "string", "title": "Official name", "description": "Name under which the variety was released"}, "breeding_code": {"type": "string", "title": "Breeding code", "description": "Line or pedigree designation given with the release, e.g. DZ-Cr-387 (RIL-355)"}, "release_year": {"type": "integer", "title": "Release year", "minimum": 1950, "maximum": 2100}, "research_centre": {"type": "string", "title": "Research centre", "description": "Centre or company that released the variety"}, "category": {"type": "string", "title": "Crop Category"}, "release_date": {"type": "string", "title": "Release Date"}, "source": {"type": "string", "title": "Origin / Source"}, "details_url": {"type": "string", "title": "Details URL"}, "num_field_inspections": {"type": "integer", "title": "Field Inspections Required", "minimum": 0}, "isolation_distance_meters": {"type": "integer", "title": "Isolation Distance (m)", "minimum": 0}, "preferred_ecological_zone": {"type": "string", "title": "Preferred Ecological Zone", "x-list-ref": "AGRO_ECOLOGICAL_ZONE"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb
 FROM g2p_attributes a
 WHERE v.list_id = a.attribute_id AND v.list_id = 'SEED_VARIETY'
   AND (v.version_no = a.current_version_no OR v.status IN ('DRAFT', 'SUBMITTED'));
@@ -139,9 +154,9 @@ FROM g2p_attributes a
 WHERE v.list_id = a.attribute_id AND v.list_id = 'LIVESTOCK_SPECIES'
   AND (v.version_no = a.current_version_no OR v.status IN ('DRAFT', 'SUBMITTED'));
 
-UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "properties": {"species": {"type": "string", "title": "Species", "x-list-ref": "LIVESTOCK_SPECIES"}, "breed_code": {"type": "string", "title": "Breed Code"}, "abbreviation": {"type": "string", "title": "Abbreviation"}, "breed_type": {"type": "string", "title": "Breed Type"}, "in_national_standard": {"type": "boolean", "title": "In National Standard"}, "in_etlits_registry": {"type": "boolean", "title": "In ET-LITS Registry"}, "source": {"type": "string", "title": "Source"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'LIVESTOCK_BREED';
+UPDATE g2p_attributes SET attribute_schema = '{"type": "object", "properties": {"species": {"type": "string", "title": "Species", "x-list-ref": "LIVESTOCK_SPECIES"}, "breed_code": {"type": "string", "title": "Breed Code"}, "abbreviation": {"type": "string", "title": "Abbreviation"}, "breed_type": {"type": "string", "title": "Breed Type"}, "in_national_standard": {"type": "boolean", "title": "In National Standard"}, "in_etlits_registry": {"type": "boolean", "title": "In ET-LITS Registry"}, "source": {"type": "string", "title": "Source"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb WHERE attribute_id = 'LIVESTOCK_BREED';
 UPDATE g2p_list_versions v
-SET attribute_schema = '{"type": "object", "properties": {"species": {"type": "string", "title": "Species", "x-list-ref": "LIVESTOCK_SPECIES"}, "breed_code": {"type": "string", "title": "Breed Code"}, "abbreviation": {"type": "string", "title": "Abbreviation"}, "breed_type": {"type": "string", "title": "Breed Type"}, "in_national_standard": {"type": "boolean", "title": "In National Standard"}, "in_etlits_registry": {"type": "boolean", "title": "In ET-LITS Registry"}, "source": {"type": "string", "title": "Source"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["Certified", "Uncertified"]}}, "additionalProperties": false}'::jsonb
+SET attribute_schema = '{"type": "object", "properties": {"species": {"type": "string", "title": "Species", "x-list-ref": "LIVESTOCK_SPECIES"}, "breed_code": {"type": "string", "title": "Breed Code"}, "abbreviation": {"type": "string", "title": "Abbreviation"}, "breed_type": {"type": "string", "title": "Breed Type"}, "in_national_standard": {"type": "boolean", "title": "In National Standard"}, "in_etlits_registry": {"type": "boolean", "title": "In ET-LITS Registry"}, "source": {"type": "string", "title": "Source"}, "certification_status": {"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}}, "additionalProperties": false}'::jsonb
 FROM g2p_attributes a
 WHERE v.list_id = a.attribute_id AND v.list_id = 'LIVESTOCK_BREED'
   AND (v.version_no = a.current_version_no OR v.status IN ('DRAFT', 'SUBMITTED'));
@@ -369,7 +384,7 @@ SELECT lv.list_id, lv.version_no, e.canonical_code, e.canonical_code, e.display_
                 END LIMIT 1),
                'CROPCAT_OTHER'
            ),
-           'certification_status', 'Certified'
+           'certification_status', 'CERTIFIED'
        ), 'ACTIVE'
 FROM _crop_ext e
 CROSS JOIN g2p_list_versions lv
@@ -1371,14 +1386,80 @@ WHERE v.list_id = 'AGRO_ECOLOGICAL_ZONE'
   AND v.version_no = (SELECT current_version_no FROM g2p_attributes WHERE attribute_id = 'AGRO_ECOLOGICAL_ZONE')
   AND NOT (COALESCE(v.attributes, '{}'::jsonb) ? 'description');
 
--- 11. Default certification_status = Certified on pre-seeded published catalog rows where absent
-UPDATE g2p_list_version_values v
-SET attributes = COALESCE(v.attributes, '{}'::jsonb) || '{"certification_status": "Certified"}'::jsonb
+-- 11. Every catalog (table_type = 'catalog', whatever its code or Group) carries certification_status.
+--     a) the field is in the schema of every version and of the list itself;
+--     b) existing entries without a status (pack / ETH / API-synced data) are CERTIFIED;
+--     c) entries inserted later without a status (pack loader, API sync) become CERTIFIED;
+--        entries added in the UI send their own status (new ones default to UNCERTIFIED).
+UPDATE g2p_list_versions v
+SET attribute_schema = jsonb_set(
+      (CASE WHEN jsonb_typeof(v.attribute_schema) = 'object' THEN v.attribute_schema ELSE '{"type": "object"}'::jsonb END)
+        || CASE WHEN jsonb_typeof(v.attribute_schema->'properties') = 'object' THEN '{}'::jsonb ELSE '{"properties": {}}'::jsonb END,
+      '{properties,certification_status}',
+      '{"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED", "description": "CERTIFIED, UNCERTIFIED or PROVISIONAL. New entries start UNCERTIFIED."}'::jsonb)
 FROM g2p_attributes a
-WHERE v.list_id = a.attribute_id
-  AND v.version_no = a.current_version_no
-  AND v.list_id IN ('CROP_COMMODITY', 'SEED_VARIETY', 'LIVESTOCK_BREED', 'INPUT_CATALOG')
-  AND NOT (COALESCE(v.attributes, '{}'::jsonb) ? 'certification_status');
+WHERE v.list_id = a.attribute_id AND a.table_type = 'catalog'
+  AND NOT (COALESCE(CASE WHEN jsonb_typeof(v.attribute_schema->'properties') = 'object' THEN v.attribute_schema->'properties' END, '{}'::jsonb) ? 'certification_status');
+
+UPDATE g2p_attributes a
+SET attribute_schema = jsonb_set(
+      (CASE WHEN jsonb_typeof(a.attribute_schema) = 'object' THEN a.attribute_schema ELSE '{"type": "object"}'::jsonb END)
+        || CASE WHEN jsonb_typeof(a.attribute_schema->'properties') = 'object' THEN '{}'::jsonb ELSE '{"properties": {}}'::jsonb END,
+      '{properties,certification_status}',
+      '{"type": "string", "title": "Certification Status", "enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED", "description": "CERTIFIED, UNCERTIFIED or PROVISIONAL. New entries start UNCERTIFIED."}'::jsonb)
+WHERE a.table_type = 'catalog'
+  AND NOT (COALESCE(CASE WHEN jsonb_typeof(a.attribute_schema->'properties') = 'object' THEN a.attribute_schema->'properties' END, '{}'::jsonb) ? 'certification_status');
+
+UPDATE g2p_list_version_values v
+SET attributes = (CASE WHEN jsonb_typeof(v.attributes) = 'object' THEN v.attributes ELSE '{}'::jsonb END)
+                 || '{"certification_status": "CERTIFIED"}'::jsonb
+FROM g2p_attributes a
+WHERE v.list_id = a.attribute_id AND a.table_type = 'catalog'
+  AND NOT (CASE WHEN jsonb_typeof(v.attributes) = 'object' THEN v.attributes ELSE '{}'::jsonb END ? 'certification_status');
+
+CREATE OR REPLACE FUNCTION g2p_coss_catalog_certification() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM g2p_attributes WHERE attribute_id = NEW.list_id AND table_type = 'catalog')
+     AND NOT (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END ? 'certification_status') THEN
+    NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END)
+                      || '{"certification_status": "CERTIFIED"}'::jsonb;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_g2p_coss_catalog_certification ON g2p_list_version_values;
+CREATE TRIGGER trg_g2p_coss_catalog_certification
+    BEFORE INSERT ON g2p_list_version_values
+    FOR EACH ROW EXECUTE FUNCTION g2p_coss_catalog_certification();
+
+-- 11b. One spelling for certification_status everywhere: CERTIFIED / UNCERTIFIED / PROVISIONAL
+--      (the same as scripts/install_auto_certification_triggers.sql and the staging schemas).
+--      Earlier versions of this file used "Certified" / "Uncertified"; mixed data made every
+--      draft submit fail with "'CERTIFIED' is not one of ['Certified', 'Uncertified']".
+UPDATE g2p_list_version_values
+SET attributes = jsonb_set(attributes, '{certification_status}', to_jsonb(upper(attributes->>'certification_status')))
+WHERE jsonb_typeof(attributes) = 'object'
+  AND upper(attributes->>'certification_status') IN ('CERTIFIED', 'UNCERTIFIED', 'PROVISIONAL')
+  AND attributes->>'certification_status' <> upper(attributes->>'certification_status');
+
+UPDATE g2p_list_versions
+SET attribute_schema = jsonb_set(
+      attribute_schema, '{properties,certification_status}',
+      (attribute_schema->'properties'->'certification_status')
+        || '{"enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}'::jsonb)
+WHERE jsonb_typeof(attribute_schema->'properties'->'certification_status') = 'object'
+  AND (attribute_schema->'properties'->'certification_status'->'enum' IS DISTINCT FROM '["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"]'::jsonb
+       OR attribute_schema->'properties'->'certification_status'->'default' IS DISTINCT FROM '"UNCERTIFIED"'::jsonb);
+
+UPDATE g2p_attributes
+SET attribute_schema = jsonb_set(
+      attribute_schema, '{properties,certification_status}',
+      (attribute_schema->'properties'->'certification_status')
+        || '{"enum": ["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"], "default": "UNCERTIFIED"}'::jsonb)
+WHERE jsonb_typeof(attribute_schema->'properties'->'certification_status') = 'object'
+  AND (attribute_schema->'properties'->'certification_status'->'enum' IS DISTINCT FROM '["CERTIFIED", "UNCERTIFIED", "PROVISIONAL"]'::jsonb
+       OR attribute_schema->'properties'->'certification_status'->'default' IS DISTINCT FROM '"UNCERTIFIED"'::jsonb);
 
 -- 12. Ensure mds_id exists on current catalog/lookup rows where absent
 UPDATE g2p_list_version_values v
