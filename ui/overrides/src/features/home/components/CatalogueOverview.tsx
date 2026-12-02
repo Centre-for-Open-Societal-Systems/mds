@@ -370,7 +370,7 @@ export default function CatalogueOverview() {
                             <SearchInput
                                 value={panelFilter}
                                 onChange={setPanelFilter}
-                                placeholder={overviewType === "catalog" ? "Filter catalogs..." : "Filter lookups..."}
+                                placeholder={overviewType === "catalog" ? "Filter catalogues..." : "Filter lookups..."}
                                 width="w-48 sm:w-56"
                             />
                             <Link
