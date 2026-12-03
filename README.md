@@ -24,10 +24,11 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 ## Catalogs & Lookups
 
-The reference data comes from the official OpenG2P **ETH country pack** (geography, core code
-lists, `agriculture` theme). This extension does not create its own copies of those lists: it
-extends the ETH lists in place with `data/migrate_coss_extensions_to_eth.sql`. It also adds one
-list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`).
+The reference data comes from the **ETH-OAN country pack** (Centre-for-Open-Societal-Systems/openg2p-data,
+`packs/ETH-OAN`: geography, core code lists, `agriculture` theme), loaded by the official pack loader.
+The pack JSON already holds the COSS additions: Gen1 values (under Gen2's codes where Gen2 has them;
+openg2p-data `crosswalk.csv` maps Gen1 to Gen2 for the migration), the Ethio-Seed / MoA fields and
+`INPUT_CATALOG`. No SQL seeds or changes list data.
 
 **Catalogs** (`table_type = 'catalog'`, carry `certification_status`):
 
@@ -36,7 +37,7 @@ list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`
 | `CROP_COMMODITY` | Crop Commodity | ETH pack + Ethio-Seed / MoA enrichment (129 `es_code`s) |
 | `SEED_VARIETY` | Seed Variety | ETH pack + Ethio-Seed category, release date, source, inspection defaults |
 | `LIVESTOCK_BREED` | Livestock Breed | ETH pack + MoA National Livestock Standard / ET-LITS |
-| `INPUT_CATALOG` | Agricultural Inputs Catalog | `seed_input_catalog.sql` (COSS-only) |
+| `INPUT_CATALOG` | Agricultural Inputs Catalog | ETH-OAN `input_catalog.json` (COSS-only) |
 
 **Lookups** (`table_type = 'lookup'`): every other list. Those the extension enriches are
 `CROP_CATEGORY`, `AGRO_ECOLOGICAL_ZONE`, `SEED_TYPE` (national demand summary and trend),
@@ -45,9 +46,6 @@ list the pack does not have (`INPUT_CATALOG`, from `data/seed_input_catalog.sql`
 
 **Geography** is not a list. Regions, zones and woredas live in the native geography tables
 (`g2p_geo_version_units`, `g2p_geo_level_values`) and are shown under **Geography**.
-
-> Older databases may still hold the earlier client-script lists (`CROP_CATALOG`, `SEED_CATALOG`,
-> `LIVESTOCK_CATALOG`, `ADMIN_*_CATALOG`, …). Remove them with `data/cleanup_coss_local_catalogs.sql`.
 
 ---
 
@@ -91,13 +89,12 @@ docker compose ps
 ```
 
 ### 5. Seed Database & Apply the COSS Extensions
-1. Load the ETH country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`, `--pack .../packs/ETH --load geo,codelists --domains agriculture`).
-2. Apply the extensions. Both files are idempotent and safe to re-run:
-
-```bash
-docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/seed_input_catalog.sql
-docker exec -i mds-standalone-postgres psql -v ON_ERROR_STOP=1 -U postgres -d master_data < data/migrate_coss_extensions_to_eth.sql
-```
+1. Start the API once, so its migration (with the hook) creates the tables, the extension columns and
+   the `mds_id` / certification triggers.
+2. Load the ETH-OAN country pack with the official loader (`mds-upstream/docker/db-seed/load_geo_pack.py`,
+   `--pack <openg2p-data>/packs/ETH-OAN --load geo,codelists --domains agriculture`). Nothing else:
+   no SQL runs after it. Geo units carry no extra attributes from seeding; the UI can still record
+   them by hand.
 
 ### 6. Access the Application
 Open your browser:
@@ -169,7 +166,7 @@ docker compose up -d --build
 ```
 
 ### 5. Run Database Migration & Catalog Seeding
-Load the ETH pack, then apply `data/seed_input_catalog.sql` and `data/migrate_coss_extensions_to_eth.sql` as in Quick Start step 5.
+Load the ETH-OAN pack as in Quick Start step 5; no SQL runs after it.
 For Kubernetes deployments, see `deploy/ansible/files/catalog-scripts/README.md`.
 
 ### 6. Reverse Proxy & SSL Configuration (Nginx Example)
@@ -227,9 +224,14 @@ All customized UI code lives in `ui/overrides/`:
   ```
 
 ### Adding New Catalogs or Lookups
-- **Extending an ETH pack list** (new fields, enrichment): add the schema change and value updates to `data/migrate_coss_extensions_to_eth.sql`. Keep the change idempotent and target the ETH list id (e.g. `CROP_COMMODITY`, never a new `*_CATALOG` copy).
-- **A list the ETH pack does not have**: add a standalone idempotent seed file like `data/seed_input_catalog.sql`. Set `table_type` to `catalog` or `lookup`, and add its prefix to `g2p_mds_prefix_for_list` if it needs `mds_id`s.
-- Re-run the SQL file against the database (Quick Start step 5).
+Reference data is seeded **only from the country pack JSON**, never with SQL. The pack is
+`Centre-for-Open-Societal-Systems/openg2p-data`, `packs/ETH-OAN/` (`codelists/*.json`, `domains/agriculture/*.json`).
+- **New field (column) on an existing list**: add it to the list's `attribute_schema.properties` (JSON Schema; `x-list-ref` for a code of another list) and the value to each entry's `attributes`, in that list's JSON file.
+- **New values**: add entries to `values` (`value_id`, `value_code`, `value_display`, `sort_order`, `attributes`). Never change or remove a published code: registries and stored records use them. A Gen1 value that Gen2 already has keeps Gen2's code (map it in `crosswalk.csv`); add it to the list the Gen2 field reads.
+- **A new list**: a new JSON file in `domains/agriculture/` (or `codelists/`) with a unique `attribute_id`. A catalogue (rather than a lookup) also needs its code in `_DEFAULT_CATALOG_CODES` in `sitecustomize.py`, and a prefix in `g2p_mds_prefix_for_list` for readable `mds_id`s.
+- Run `python3 scripts/packs/validate_pack.py packs/ETH-OAN`, open a PR to openg2p-data `develop`. Its build publishes the seed image; the next seed run (`04-seed-catalogs.yml`) opens a DRAFT for every changed list, approved in the UI (maker-checker).
+- Database structure (columns, triggers) is code, not seed data: it lives in the API hook (`sitecustomize.py`), installed with the API's migration.
+- The old data SQL (`seed_input_catalog.sql`, `migrate_coss_extensions_to_eth.sql`) is removed: its content is in ETH-OAN and the hook.
 
 ### Geography Boundaries (MinIO & GeoJSON)
 Under **Geography → Boundaries**:

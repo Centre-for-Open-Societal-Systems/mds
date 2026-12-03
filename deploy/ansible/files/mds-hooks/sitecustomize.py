@@ -305,6 +305,99 @@ END $$
     FOR EACH ROW EXECUTE FUNCTION g2p_coss_geo_level_value_attributes()""",
 ]
 
+# Structure the list values need, installed with the API's migration (before any seed job runs),
+# so seed data itself stays in the country pack JSON (openg2p-data packs/ETH-OAN) and no data SQL is
+# needed (these replace the removed data/migrate_coss_extensions_to_eth.sql sections 2 and 11).
+#  - mds_id: every list value gets a stable id "<prefix>-<n>" (kept across versions, never reused).
+#  - certification_status: a value inserted into a catalogue without one (pack loader, API sync)
+#    is CERTIFIED; values added in the UI send their own status (new ones default to UNCERTIFIED).
+_EXT_LIST_VALUE_TRIGGER_SQL = [
+    """
+CREATE TABLE IF NOT EXISTS g2p_list_code_counters (
+    list_id TEXT PRIMARY KEY,
+    prefix TEXT NOT NULL,
+    last_seq INTEGER NOT NULL DEFAULT 0
+)""",
+    """
+CREATE OR REPLACE FUNCTION g2p_mds_prefix_for_list(p_list_id text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN CASE UPPER(p_list_id)
+        WHEN 'CROP_COMMODITY' THEN 'CR'
+        WHEN 'CROP_CATEGORY' THEN 'CC'
+        WHEN 'AGRO_ECOLOGICAL_ZONE' THEN 'EZ'
+        WHEN 'SEED_VARIETY' THEN 'SE'
+        WHEN 'SEED_TYPE' THEN 'ST'
+        WHEN 'LIVESTOCK_BREED' THEN 'LB'
+        WHEN 'LIVESTOCK_BREED_NAME' THEN 'LN'
+        WHEN 'LIVESTOCK_SPECIES' THEN 'LS'
+        WHEN 'LIVESTOCK_TYPE' THEN 'LT'
+        WHEN 'INPUT_CATALOG' THEN 'IN'
+        ELSE COALESCE(NULLIF(UPPER(LEFT(REGEXP_REPLACE(p_list_id, '[^A-Za-z0-9]', '', 'g'), 2)), ''), 'ID')
+    END;
+END $$""",
+    """
+CREATE OR REPLACE FUNCTION g2p_auto_generate_mds_id() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_existing text;
+    v_prefix   text;
+    v_seq      integer;
+BEGIN
+    -- attributes may be SQL NULL or JSON null: never concatenate onto a non-object
+    -- ('null'::jsonb || '{..}' is an array, which the API cannot read).
+    IF TG_OP = 'UPDATE' AND jsonb_typeof(OLD.attributes) = 'object' AND COALESCE(OLD.attributes->>'mds_id', '') <> '' THEN
+        NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END)
+                          || jsonb_build_object('mds_id', OLD.attributes->>'mds_id');
+        RETURN NEW;
+    END IF;
+    IF jsonb_typeof(NEW.attributes) = 'object' AND COALESCE(NEW.attributes->>'mds_id', '') <> '' THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.value_id IS NOT NULL THEN
+        SELECT attributes->>'mds_id' INTO v_existing
+          FROM g2p_list_version_values
+         WHERE list_id = NEW.list_id AND value_id = NEW.value_id AND COALESCE(attributes->>'mds_id', '') <> ''
+         ORDER BY version_no DESC LIMIT 1;
+    END IF;
+    IF COALESCE(v_existing, '') <> '' THEN
+        NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END)
+                          || jsonb_build_object('mds_id', v_existing);
+        RETURN NEW;
+    END IF;
+    v_prefix := g2p_mds_prefix_for_list(NEW.list_id);
+    INSERT INTO g2p_list_code_counters (list_id, prefix, last_seq) VALUES (NEW.list_id, v_prefix, 1)
+    ON CONFLICT (list_id) DO UPDATE SET last_seq = g2p_list_code_counters.last_seq + 1
+    RETURNING last_seq INTO v_seq;
+    NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{}'::jsonb END)
+                      || jsonb_build_object('mds_id', v_prefix || '-' || v_seq::text);
+    RETURN NEW;
+END $$""",
+    "DROP TRIGGER IF EXISTS trg_g2p_auto_generate_mds_id ON g2p_list_version_values",
+    """CREATE TRIGGER trg_g2p_auto_generate_mds_id
+    BEFORE INSERT OR UPDATE ON g2p_list_version_values
+    FOR EACH ROW EXECUTE FUNCTION g2p_auto_generate_mds_id()""",
+    # A list without a stored table_type is a catalogue when its code is a default catalogue
+    # (_DEFAULT_CATALOG_CODES), the same rule the API applies (_resolve_table_type).
+    """
+CREATE OR REPLACE FUNCTION g2p_coss_catalog_certification() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM g2p_attributes
+              WHERE attribute_id = NEW.list_id
+                AND COALESCE(table_type, CASE WHEN UPPER(attribute_id) IN ({codes}) THEN 'catalog' END) = 'catalog')
+     AND NOT (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{{}}'::jsonb END ? 'certification_status') THEN
+    NEW.attributes := (CASE WHEN jsonb_typeof(NEW.attributes) = 'object' THEN NEW.attributes ELSE '{{}}'::jsonb END)
+                      || '{{"certification_status": "CERTIFIED"}}'::jsonb;
+  END IF;
+  RETURN NEW;
+END $$""".format(codes=", ".join(f"'{c}'" for c in sorted(_DEFAULT_CATALOG_CODES))),
+    "DROP TRIGGER IF EXISTS trg_g2p_coss_catalog_certification ON g2p_list_version_values",
+    """CREATE TRIGGER trg_g2p_coss_catalog_certification
+    BEFORE INSERT ON g2p_list_version_values
+    FOR EACH ROW EXECUTE FUNCTION g2p_coss_catalog_certification()""",
+]
+
 
 def _resolve_table_type(code, raw_table_type) -> str:
     norm = (raw_table_type or "").strip().lower()
@@ -411,7 +504,7 @@ async def _ensure_extension_ddl(session_maker=None) -> None:
                 await conn.execute(text("ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)"))
                 await conn.execute(text("ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb"))
                 await conn.execute(text("ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb"))
-                for stmt in _EXT_GEO_ATTR_TRIGGER_SQL:
+                for stmt in _EXT_GEO_ATTR_TRIGGER_SQL + _EXT_LIST_VALUE_TRIGGER_SQL:
                     await conn.execute(text(stmt))
             _EXT_DDL_DONE = True
     except Exception as exc:
@@ -437,6 +530,7 @@ try:
     def _patched_catalogue_stmts():
         stmts = list(_orig_catalogue_stmts())
         stmts.extend(_EXT_GEO_ATTR_TRIGGER_SQL)
+        stmts.extend(_EXT_LIST_VALUE_TRIGGER_SQL)
         return stmts
 
     cat_sql.legacy_alter_statements = _patched_legacy_alter

@@ -2,7 +2,7 @@
 # Runs the COSS extension tests in containers, so nothing needs installing on the host.
 #   tests/run.sh ui    UI logic (catalog/lookup rules, CSV import, data source label)   ~10 s
 #   tests/run.sh api   API hook (sitecustomize.py) inside the official API image         ~30 s
-#   tests/run.sh sql   extension SQL twice on a throwaway copy of the local database   ~40 s
+#   tests/run.sh sql   the hook's list value triggers on a throwaway copy of the local database   ~40 s
 #   tests/run.sh e2e   the real API + hook on that throwaway copy: catalog/lookup rules ~90 s
 #   tests/run.sh       all four
 set -euo pipefail
@@ -23,15 +23,15 @@ api() {
 }
 
 sql() {
-  echo "### Extension SQL re-run test"
-  tests/sql/test_extension_sql_rerun.sh
+  echo "### Hook list value triggers"
+  tests/sql/test_hook_triggers.sh
 }
 
 e2e() {
   echo "### End-to-end catalog rules (API $API_IMAGE + hook on a throwaway database)"
   local db="mds-e2e-db-$$" api="mds-e2e-api-$$"
   trap 'docker rm -f "$db" "$api" >/dev/null 2>&1 || true' RETURN
-  KEEP=1 SQLTEST_NAME="$db" tests/sql/test_extension_sql_rerun.sh >/dev/null
+  KEEP=1 SQLTEST_NAME="$db" tests/sql/test_hook_triggers.sh >/dev/null
   local ip
   ip="$(docker inspect "$db" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
   docker run -d --name "$api" -v "$PWD/sitecustomize.py":/opt/mds-hooks/sitecustomize.py:ro \

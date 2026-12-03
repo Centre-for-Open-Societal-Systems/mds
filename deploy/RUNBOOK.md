@@ -282,7 +282,6 @@ The README describes the standalone stack but does not contain these artifacts. 
 | 5 | Env var names the API uses for DB host/port/name/user/password and MinIO | `mds_api_db_env_names`, `mds_api_minio_env_names` |
 | 6 | Any other env vars on api/ui services, **especially the UI's Master Data API URL variable**. In Kubernetes, set it to `http://mds-api:8000` for server-side calls, or `https://<api-host>` if the browser calls the API directly | `mds_api_extra_env`, `mds_ui_extra_env` (secrets → see §7.3) |
 | 7 | `mock_iam.js`, `patch_ui.js`, `patch_api.py`, `customize_sidebar.js`, `reorder_sidebar.js` | `ansible/files/mds-hooks/` |
-| 8 | `data/seed_input_catalog.sql`, `data/migrate_coss_extensions_to_eth.sql` (shipped by Jenkins) | `ansible/files/catalog-scripts/data/` |
 
 Find the image's original start command (needed because the hooks must run **before** the app starts):
 
@@ -543,16 +542,12 @@ What you should see after seeding (`04-seed-catalogs.yml` prints the totals at t
 | Crop | `CROP_COMMODITY` · `CROP_CATEGORY` · `AGRO_ECOLOGICAL_ZONE` |
 | Seed | `SEED_VARIETY` · `SEED_TYPE` |
 | Livestock | `LIVESTOCK_SPECIES` · `LIVESTOCK_BREED` · `LIVESTOCK_BREED_NAME` · `LIVESTOCK_TYPE` · `LIVESTOCK_BODY_CONDITION` · `LIVESTOCK_PRODUCTION_TYPE` |
-| Inputs | `INPUT_CATALOG` (from `seed_input_catalog.sql`, not the pack) |
+| Inputs | `INPUT_CATALOG` (`domains/agriculture/input_catalog.json` in ETH-OAN) |
 | Geography | `g2p_geo_version_units` / `g2p_geo_level_values`: 1 country, 15 regions, 107 zones, 1,148 woredas |
 
-Then apply the COSS extensions on top of the ETH pack lists (both files are idempotent):
-
-```bash
-for f in seed_input_catalog.sql migrate_coss_extensions_to_eth.sql; do
-  kubectl -n $MDS_ENV exec -i mds-postgres-0 -- psql -v ON_ERROR_STOP=1 -U <user> -d <db> < files/catalog-scripts/data/$f
-done
-```
+All COSS reference data (Gen1 values, Ethio-Seed / MoA enrichment, `INPUT_CATALOG`) comes
+from the ETH-OAN pack in the COSS seed image (`mds_seed_country_pack: ETH-OAN`); no data SQL is run.
+The `mds_id` and certification triggers come with the API hook.
 
 > **Take a backup before re-seeding** an environment that already has data (§13).
 
