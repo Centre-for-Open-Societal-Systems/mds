@@ -152,7 +152,7 @@ mds_api_minio_env_names:
 # First load of each list / the geography is published as v1; later runs with a changed
 # pack leave DRAFTs for approval (or publish at once with mds_seed_auto_publish - dev only).
 # ETH-OAN (Centre-for-Open-Societal-Systems/openg2p-data packs/ETH-OAN) holds all COSS reference
-# data: Gen1-aligned codes, Ethio-Seed / MoA enrichment, INPUT_CATALOG. It is only in the COSS
+# data: Gen1 values, Ethio-Seed / MoA enrichment, INPUT_CATALOG. It is only in the COSS
 # seed image (<registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build>), never
 # in OpenG2P's openg2p/master-data-db-seed. Jenkins: pass that image as UPSTREAM_SEED.
 mds_seed_country_pack: ETH-OAN      # ETH-OAN (COSS), ETH (OpenG2P's Ethiopia) or XKM (fictitious)

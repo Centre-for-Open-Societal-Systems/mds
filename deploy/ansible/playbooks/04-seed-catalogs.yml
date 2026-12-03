@@ -2,7 +2,7 @@
 # Load reference catalogs (code lists, agriculture theme, geography) with the official
 # OpenG2P country-pack loader. Safe to re-run: unchanged lists are skipped, changed
 # lists become DRAFTs for approval (see mds_seed_* in group_vars).
-# All reference data comes from the pack (ETH-OAN: Gen1 codes, Ethio-Seed / MoA fields,
+# All reference data comes from the pack (ETH-OAN: Gen1 values, Ethio-Seed / MoA fields,
 # INPUT_CATALOG); no SQL runs after it. table_type and the mds_id / certification triggers
 # come with the API hook (sitecustomize.py), installed by the API's migration.
 # Usage:

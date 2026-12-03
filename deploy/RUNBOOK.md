@@ -545,7 +545,7 @@ What you should see after seeding (`04-seed-catalogs.yml` prints the totals at t
 | Inputs | `INPUT_CATALOG` (`domains/agriculture/input_catalog.json` in ETH-OAN) |
 | Geography | `g2p_geo_version_units` / `g2p_geo_level_values`: 1 country, 15 regions, 107 zones, 1,148 woredas |
 
-All COSS reference data (Gen1-aligned codes, Ethio-Seed / MoA enrichment, `INPUT_CATALOG`) comes
+All COSS reference data (Gen1 values, Ethio-Seed / MoA enrichment, `INPUT_CATALOG`) comes
 from the ETH-OAN pack in the COSS seed image (`mds_seed_country_pack: ETH-OAN`); no data SQL is run.
 The `mds_id` and certification triggers come with the API hook.
 

@@ -14,7 +14,7 @@ The extension sits on top of them in two layers; all reference data comes from t
 |---|---|---|---|
 | **UI overlay** | `ui/overrides/` | `docker/ui.Dockerfile` copies these files over the upstream UI source before `npm run build` | Catalogs vs lookups, certification column, CSV import, row and geo detail drawers, geo unit attributes in the dialogs, Integrations page |
 | **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
-| **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 codes, extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
+| **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 values (Gen2 codes kept), extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
 
 Every part degrades safely: the new UI against an API without the hook shows lists by their
 default type, and geo units without `attributes` (none are seeded) show empty fields.
@@ -162,7 +162,7 @@ The API still runs.
 
 ## 7. Data and SQL
 
-Reference data is not seeded with SQL: lists, schemas and values (Gen1 codes, Ethio-Seed / MoA
+Reference data is not seeded with SQL: lists, schemas and values (Gen1 values, Ethio-Seed / MoA
 fields, `INPUT_CATALOG`, `certification_status`) are in the ETH-OAN pack JSON, built from
 openg2p-data `scripts/packs/eth_oan_additions/`. `table_type` and the `mds_id` / certification
 triggers come with the hook. No SQL runs after the pack load, and geo units get no seeded
