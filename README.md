@@ -26,7 +26,8 @@ This repository contains the **Master Data Service (MDS) Custom Extension** for 
 
 The reference data comes from the **ETH-OAN country pack** (Centre-for-Open-Societal-Systems/openg2p-data,
 `packs/ETH-OAN`: geography, core code lists, `agriculture` theme), loaded by the official pack loader.
-The pack JSON already holds the COSS additions: Gen1 codes, the Ethio-Seed / MoA fields and
+The pack JSON already holds the COSS additions: Gen1 values (under Gen2's codes where Gen2 has them;
+openg2p-data `crosswalk.csv` maps Gen1 to Gen2 for the migration), the Ethio-Seed / MoA fields and
 `INPUT_CATALOG`. No SQL seeds or changes list data.
 
 **Catalogs** (`table_type = 'catalog'`, carry `certification_status`):
@@ -226,7 +227,7 @@ All customized UI code lives in `ui/overrides/`:
 Reference data is seeded **only from the country pack JSON**, never with SQL. The pack is
 `Centre-for-Open-Societal-Systems/openg2p-data`, `packs/ETH-OAN/` (`codelists/*.json`, `domains/agriculture/*.json`).
 - **New field (column) on an existing list**: add it to the list's `attribute_schema.properties` (JSON Schema; `x-list-ref` for a code of another list) and the value to each entry's `attributes`, in that list's JSON file.
-- **New values**: add entries to `values` (`value_id`, `value_code`, `value_display`, `sort_order`, `attributes`). Never change a published code; Gen1 codes are kept as they are.
+- **New values**: add entries to `values` (`value_id`, `value_code`, `value_display`, `sort_order`, `attributes`). Never change or remove a published code: registries and stored records use them. A Gen1 value that Gen2 already has keeps Gen2's code (map it in `crosswalk.csv`); add it to the list the Gen2 field reads.
 - **A new list**: a new JSON file in `domains/agriculture/` (or `codelists/`) with a unique `attribute_id`. A catalogue (rather than a lookup) also needs its code in `_DEFAULT_CATALOG_CODES` in `sitecustomize.py`, and a prefix in `g2p_mds_prefix_for_list` for readable `mds_id`s.
 - Run `python3 scripts/packs/validate_pack.py packs/ETH-OAN`, open a PR to openg2p-data `develop`. Its build publishes the seed image; the next seed run (`04-seed-catalogs.yml`) opens a DRAFT for every changed list, approved in the UI (maker-checker).
 - Database structure (columns, triggers) is code, not seed data: it lives in the API hook (`sitecustomize.py`), installed with the API's migration.
