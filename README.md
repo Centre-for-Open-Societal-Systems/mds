@@ -258,3 +258,26 @@ Under **Geography → Boundaries**:
   docker compose up -d
   # then reload the ETH pack and re-apply the SQL files (Quick Start step 5)
   ```
+
+## Branches, environments and promotion
+
+| Branch | Purpose | Deploys to |
+| --- | --- | --- |
+| `develop` | Integration branch. Every change is a pull request into `develop`. | New Dev |
+| `staging` | What runs on staging. Changes only through a promotion pull request. | staging |
+| `main` | Released code; release tags are cut here. | (release) |
+
+1. Branch from `develop` (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and open the pull request against `develop`. Merge once the checks are green and the change is reviewed.
+2. The merge builds and delivers to New Dev automatically.
+3. **Promotion:** a maintainer opens one pull request `develop` → `staging` and merges it with a merge commit (no squash or rebase, so `staging` keeps the commits New Dev ran). The push to `staging` builds and delivers to staging. (This job also polls for new commits every 5 minutes and re-runs every 6 hours to renew the ECR pull secret.)
+4. Never commit to `staging` directly. A fix goes into `develop` first and is promoted.
+5. Release: pull request `staging` → `main` after staging sign-off, then tag.
+
+Requested protection for `develop` and `staging` (set by an organisation admin): pull request required, checks green, no force push, no deletion. The default branch should be `develop`.
+
+**This repository**
+
+- Jenkins job: MDS » mds
+- `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
+- `staging`: builds and deploys to namespace `staging` (mds-staging)
+- Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)
