@@ -4,7 +4,7 @@ This runbook covers infrastructure provisioning (Terraform), Kubernetes cluster 
 
 It moves the `docker compose` stack described in the MDS README onto Kubernetes without dropping any feature.
 
-> In the `mds` repository this lives under `deploy/`: paths below such as `ansible/...`, `infra/...` and `Jenkinsfile` are relative to `deploy/`. On the server the Ansible tree stays at `~/MDS-service/ansible`. The repository's main pipeline (`/Jenkinsfile`) builds the ECR images and runs these playbooks from that server copy; `deploy/Jenkinsfile` is an optional manual job that first syncs `deploy/ansible/` to the server.
+> In the `mds` repository this lives under `deploy/`: paths below such as `ansible/...`, `infra/...` and `Jenkinsfile` are relative to `deploy/`. The repository's main pipeline (`/Jenkinsfile`) builds the ECR images, then replaces the environment's own Ansible tree on the server, `~/MDS-service/ansible-develop` or `~/MDS-service/ansible-staging`, with `deploy/ansible/` of the commit being deployed (`ci/sync-ansible.sh`), and runs these playbooks from it. Each sync prints a drift report, backs up the replaced tree to `~/MDS-service-backups/ansible-<env>-<time>.tgz` (newest 10), keeps the server-only files (`vault.yml` files, `inventory/hosts.ini`, `.vault_pass`, `artifacts/`, `collections/`) and switches the `ansible-<env>` symlink to a new release in `ansible-<env>.releases/`, where the release before it is also kept. The pipeline no longer changes the older shared tree `~/MDS-service/ansible`: it seeds each environment's server-only files on its first sync. `deploy/Jenkinsfile`, an optional manual job, still syncs to that shared tree.
 
 | Compose feature (README) | Kubernetes equivalent in this repo |
 |---|---|
@@ -153,7 +153,7 @@ Ansible runs **on the server** against its own cluster:
 ```bash
 ssh -i "MDS-dev-staging.pem" ubuntu@ec2-13-126-71-6.ap-south-1.compute.amazonaws.com
 source ~/.venvs/ansible/bin/activate
-cd ~/MDS-service/ansible
+cd ~/MDS-service/ansible-develop   # or ansible-staging: each environment runs from its own tree
 V="--vault-password-file ~/.mds_vault_pass"
 
 ansible-playbook playbooks/05-keycloak.yml                       # shared Keycloak + realms/users (before 03)
@@ -162,7 +162,7 @@ ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=develop $V   # offici
 ansible-playbook playbooks/verify.yml          -e mds_env=develop -e verify_external=false $V
 ```
 
-- Edit the files in this repo, then copy them to `~/MDS-service/ansible/` on the server with `scp` (and run `sed -i 's/\r$//' <file>` there to strip Windows line endings).
+- Change the files in this repo, not on the server: the next deploy replaces `~/MDS-service/ansible-<env>` with what is in git and lists, in the build log, the server files it replaces or removes (they stay in the backup). Server-only files (`vault.yml`, `hosts.ini`) are edited in place in `ansible-<env>` and carried over to each new release.
 - Secrets: `environments/develop/vault.yml` and `environments/staging/vault.yml` exist **only on the server** (random values, encrypted with `~/.mds_vault_pass`). Back up `~/.mds_vault_pass`; without it the vaults cannot be decrypted.
 
 **Reloading the crops / livestock / seeds lists** (e.g. after a rebuild or when the source data changes):
