@@ -396,6 +396,19 @@ END $$""".format(codes=", ".join(f"'{c}'" for c in sorted(_DEFAULT_CATALOG_CODES
     """CREATE TRIGGER trg_g2p_coss_catalog_certification
     BEFORE INSERT ON g2p_list_version_values
     FOR EACH ROW EXECUTE FUNCTION g2p_coss_catalog_certification()""",
+    # Keep every counter at or above the highest id already issued in its list. Ids written by
+    # anything but the trigger (a pack, an older SQL load, a restore) do not advance the counter,
+    # and the trigger would then hand out an id that is already in use. Safe to run on every start.
+    """
+INSERT INTO g2p_list_code_counters (list_id, prefix, last_seq)
+SELECT list_id, prefix, MAX(SUBSTRING(mds_id FROM '-([0-9]+)$')::integer)
+  FROM (SELECT list_id, g2p_mds_prefix_for_list(list_id) AS prefix, attributes->>'mds_id' AS mds_id
+          FROM g2p_list_version_values
+         WHERE jsonb_typeof(attributes) = 'object' AND attributes ? 'mds_id') v
+ WHERE mds_id ~ ('^' || prefix || '-[0-9]+$')
+ GROUP BY list_id, prefix
+ON CONFLICT (list_id) DO UPDATE
+   SET last_seq = GREATEST(g2p_list_code_counters.last_seq, EXCLUDED.last_seq)""",
 ]
 
 

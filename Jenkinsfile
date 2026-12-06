@@ -10,7 +10,7 @@
 //   1. lints the Python/JS files and docker-compose.yml
 //   2. builds and PUSHES to Amazon ECR (<registry>/mds/<name>:<env>-<commit>-b<build>):
 //        master-data-ui       upstream UI source at UPSTREAM_UI_REF + this repo's ui/overrides (docker/ui.Dockerfile)
-//        master-data-api      official API image, re-published unchanged (docker/mirror.Dockerfile)
+//        master-data-api      official API image plus the COSS hook sitecustomize.py (docker/api.Dockerfile)
 //        master-data-db-seed  official seed image, re-published unchanged
 //      The same images are also pushed with the OAN naming that oan-helm pins
 //      (<registry>/openg2p/mds/<name>:<first 12 characters of the commit>, used with @sha256:<digest>);
@@ -241,6 +241,8 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                     set -e
                     python3 -m py_compile *.py && echo "python: OK"
                     bash -n ci/ecr-pull-secret.sh && echo "ci script: OK"
+                    # The API image carries the root hook; the server copy must be the same file.
+                    cmp sitecustomize.py deploy/ansible/files/mds-hooks/sitecustomize.py && echo "hook copies: OK"
                     if command -v node >/dev/null 2>&1; then
                       for f in *.js; do node --check "$f"; done && echo "node: OK"
                     else
@@ -308,7 +310,7 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                               echo "$oan:$OAN_TAG@$digest" | tee -a oan-images.txt
                               docker rmi "$ref:$IMAGE_TAG" "$ref:$TARGET-latest" "$oan:$OAN_TAG" >/dev/null || true
                             }
-                            build master-data-api     docker/mirror.Dockerfile "$UPSTREAM_API"
+                            build master-data-api     docker/api.Dockerfile    "$UPSTREAM_API"
                             build master-data-ui      docker/ui.Dockerfile     "$UPSTREAM_UI"
                             build master-data-db-seed docker/mirror.Dockerfile "$UPSTREAM_SEED"
 

@@ -13,7 +13,7 @@ The extension sits on top of them in two layers; all reference data comes from t
 | Part | Where | How it is applied | What it adds |
 |---|---|---|---|
 | **UI overlay** | `ui/overrides/` | `docker/ui.Dockerfile` copies these files over the upstream UI source before `npm run build` | Catalogs vs lookups, certification column, CSV import, row and geo detail drawers, geo unit attributes in the dialogs, Integrations page |
-| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
+| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Built into the OAN API image (`docker/api.Dockerfile`: the official image plus this file at `/opt/mds-hooks`, `PYTHONPATH=/opt/mds-hooks`), which oan-helm pins; the MDS-dev-staging server also mounts the same file from a ConfigMap. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
 | **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 values (Gen2 codes kept), extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
 
 Every part degrades safely: the new UI against an API without the hook shows lists by their
@@ -173,6 +173,9 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 - `mds_id`: a readable ID assigned by a database trigger, never typed in. The prefix depends on the
   list: `CR-` crops, `CC-` crop categories, `SE-` seed varieties, `ST-` seed types, `EZ-` zones,
   `LB-` / `LN-` / `LS-` / `LT-` livestock, and `IN-` inputs.
+  The next number comes from `g2p_list_code_counters`; at every API start the hook raises each
+  counter to the highest number already issued in its list, so ids loaded by a pack or SQL are never
+  handed out again.
 - `certification_status`: on catalogs only.
 - Enrichment fields (`es_code`, `scientific_name`, `release_year`, `research_centre` and others)
   are declared in each list's schema.
