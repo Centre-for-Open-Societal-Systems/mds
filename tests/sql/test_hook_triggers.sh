@@ -4,7 +4,8 @@
 #   1. mds_id: an entry saved with no fields (JSON null) keeps its mds_id, as an object;
 #   2. mds_id: a new value gets one, and a new version of a value keeps the same one;
 #   3. certification: a catalogue value inserted without a status is CERTIFIED, one inserted
-#      with a status keeps it, and a lookup value gets none.
+#      with a status keeps it, and a lookup value gets none;
+#   4. counters: a counter behind the ids already issued is raised, and the next id is unused.
 # Reference data is not seeded with SQL (it comes from the ETH-OAN pack JSON and is checked by
 # openg2p-data's validate_pack.py), so there is no extension SQL left to test here.
 #
@@ -58,7 +59,17 @@ print("\n".join(s.strip() + ";" for s in ns["_EXT_LIST_VALUE_TRIGGER_SQL"]))
 PY
 
 echo "== checks"
-out="$(psql_tmp -At -F' ' <<'SQL'
+# The counter raise, as the hook runs it on every start (last statement of the list), for check 4.
+RESYNC="$(python3 -I - "$REPO/sitecustomize.py" <<'PY'
+import ast, sys
+ns = {}
+for node in ast.parse(open(sys.argv[1]).read()).body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("_DEFAULT_CATALOG_CODES", "_EXT_LIST_VALUE_TRIGGER_SQL") for t in node.targets):
+        exec(compile(ast.Module([node], []), "sitecustomize", "exec"), ns)
+print(ns["_EXT_LIST_VALUE_TRIGGER_SQL"][-1].strip())
+PY
+)"
+out="$(psql_tmp -At -F' ' -v resync="$RESYNC" <<'SQL'
 ALTER TABLE g2p_list_version_values DISABLE TRIGGER trg_g2p_list_version_values_guard;
 -- 1. the UI saves an entry whose only field was mds_id: attributes arrive as JSON null
 CREATE TEMP TABLE _pick AS
@@ -94,6 +105,23 @@ SELECT CASE WHEN attributes->>'certification_status' = 'UNCERTIFIED' THEN 'PASS'
 SELECT CASE WHEN NOT attributes ? 'certification_status' THEN 'PASS' ELSE 'FAIL' END,
        'lookup value gets no certification_status', attributes::text
   FROM g2p_list_version_values WHERE list_id = 'GENDER' AND version_no = 9001 AND value_id = 't_lk';
+-- 4. a counter left behind the ids already issued (ids loaded by a pack or SQL) is raised at start-up
+UPDATE g2p_list_code_counters SET last_seq = 0 WHERE list_id = 'CROP_COMMODITY';
+:resync;
+SELECT CASE WHEN c.last_seq >= m.max_seq THEN 'PASS' ELSE 'FAIL' END,
+       'the counter is raised to the highest issued id', c.last_seq || ' >= ' || m.max_seq
+  FROM g2p_list_code_counters c,
+       (SELECT MAX(SUBSTRING(attributes->>'mds_id' FROM '-([0-9]+)$')::integer) AS max_seq
+          FROM g2p_list_version_values WHERE list_id = 'CROP_COMMODITY' AND attributes->>'mds_id' ~ '^CR-[0-9]+$') m
+ WHERE c.list_id = 'CROP_COMMODITY';
+INSERT INTO g2p_list_version_values (list_id, version_no, value_id, value_code, status, attributes) VALUES
+  ('CROP_COMMODITY', 9001, 't_after', 't_after', 'ACTIVE', NULL);
+SELECT CASE WHEN COUNT(DISTINCT value_id) = 1 THEN 'PASS' ELSE 'FAIL' END,
+       'a value added after the raise gets an id no other value has', MAX(attributes->>'mds_id')
+  FROM g2p_list_version_values
+ WHERE list_id = 'CROP_COMMODITY' AND attributes->>'mds_id' =
+       (SELECT attributes->>'mds_id' FROM g2p_list_version_values
+         WHERE list_id = 'CROP_COMMODITY' AND version_no = 9001 AND value_id = 't_after');
 DELETE FROM g2p_list_version_values WHERE version_no IN (9001, 9002) AND value_id LIKE 't\_%';
 DELETE FROM g2p_list_versions WHERE version_no IN (9001, 9002) AND list_id IN ('CROP_COMMODITY', 'GENDER');
 ALTER TABLE g2p_list_versions ENABLE TRIGGER trg_g2p_list_versions_guard;
