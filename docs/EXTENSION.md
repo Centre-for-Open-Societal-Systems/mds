@@ -8,16 +8,16 @@ For local setup see [README.md](../README.md). For deployment see [deploy/RUNBOO
 ## 1. The three parts
 
 The official images (`openg2p/master-data-api`, `openg2p/master-data-ui`) are never modified.
-The extension sits on top of them in three layers:
+The extension sits on top of them in two layers; all reference data comes from the ETH-OAN pack:
 
 | Part | Where | How it is applied | What it adds |
 |---|---|---|---|
 | **UI overlay** | `ui/overrides/` | `docker/ui.Dockerfile` copies these files over the upstream UI source before `npm run build` | Catalogs vs lookups, certification column, CSV import, row and geo detail drawers, geo unit attributes in the dialogs, Integrations page |
-| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
-| **SQL** | `data/` (also in openg2p-data `scripts/mds-extensions/`) | Run once with `psql` after the ETH pack is loaded; Ansible `04-seed-catalogs.yml` runs them | `table_type` values, extended list schemas, Ethio-Seed / MoA enrichment, `INPUT_CATALOG`, geo unit P-codes and shapefile fields |
+| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Built into the OAN API image (`docker/api.Dockerfile`: the official image plus this file at `/opt/mds-hooks`, `PYTHONPATH=/opt/mds-hooks`), which oan-helm pins; the MDS-dev-staging server also mounts the same file from a ConfigMap. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
+| **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 values (Gen2 codes kept), extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
 
 Every part degrades safely: the new UI against an API without the hook shows lists by their
-default type, and the hook against a database without the SQL simply finds no extension data.
+default type, and geo units without `attributes` (none are seeded) show empty fields.
 
 ```
 Browser ──► master-data-ui (Next.js, upstream + ui/overrides)
@@ -162,21 +162,20 @@ The API still runs.
 
 ## 7. Data and SQL
 
-Run after the ETH pack is loaded, in this order. Each file is one transaction and is safe to re-run
-(proved by `tests/run.sh sql`).
-
-| File (mds repo) | openg2p-data copy | What it does |
-|---|---|---|
-| `data/seed_input_catalog.sql` | `scripts/mds-extensions/01_seed_input_catalog.sql` | Creates `INPUT_CATALOG` (11 agricultural inputs, type catalog) |
-| `data/migrate_coss_extensions_to_eth.sql` | `02_migrate_coss_extensions_to_eth.sql` | `table_type` for all lists, the `mds_id` trigger and counters, extended schemas, Ethio-Seed / MoA enrichment of crops, seed varieties, livestock and the related lookups |
-| `data/location_catalog/01_add_geo_unit_fields.sql` | `03_add_geo_unit_fields.sql` | P-code, admin names and codes, lat/long and shape fields on every geo unit. Name matches only within the same region |
-| `data/cleanup_coss_local_catalogs.sql` | `cleanup_coss_local_catalogs.sql` | Optional: removes the old `*_CATALOG` lists of the earlier client scripts |
+Reference data is not seeded with SQL: lists, schemas and values (Gen1 values, Ethio-Seed / MoA
+fields, `INPUT_CATALOG`, `certification_status`) are in the ETH-OAN pack JSON, built from
+openg2p-data `scripts/packs/eth_oan_additions/`. `table_type` and the `mds_id` / certification
+triggers come with the hook. No SQL runs after the pack load, and geo units get no seeded
+`attributes` (the UI can still record them by hand).
 
 **Extension attributes on values**
 
 - `mds_id`: a readable ID assigned by a database trigger, never typed in. The prefix depends on the
   list: `CR-` crops, `CC-` crop categories, `SE-` seed varieties, `ST-` seed types, `EZ-` zones,
   `LB-` / `LN-` / `LS-` / `LT-` livestock, and `IN-` inputs.
+  The next number comes from `g2p_list_code_counters`; at every API start the hook raises each
+  counter to the highest number already issued in its list, so ids loaded by a pack or SQL are never
+  handed out again.
 - `certification_status`: on catalogs only.
 - Enrichment fields (`es_code`, `scientific_name`, `release_year`, `research_centre` and others)
   are declared in each list's schema.
@@ -184,11 +183,9 @@ Run after the ETH pack is loaded, in this order. Each file is one transaction an
 **Environment differences to know**
 
 - **Certification values.** Always `CERTIFIED`, `UNCERTIFIED` or `PROVISIONAL`, the same as
-  `install_auto_certification_triggers.sql` and staging. Older versions of this repo's SQL used
-  `Certified` / `Uncertified`. Mixed data made every draft submit fail with
-  `'CERTIFIED' is not one of ['Certified', 'Uncertified']`. Re-running
-  `migrate_coss_extensions_to_eth.sql` converts old values and schemas, and the hook no longer
-  lets letter case block a submit.
+  staging. Older SQL used `Certified` / `Uncertified`; mixed data made every draft submit fail with
+  `'CERTIFIED' is not one of ['Certified', 'Uncertified']`. The removed migration SQL converted old
+  values, and the hook no longer lets letter case block a submit.
 - **country-pack-loader.** It re-publishes the pack lists on every deploy, which drops the
   enrichment and returns those lists to the pack's original fields. Either disable the code-list
   reload (`geoSeed.load.codelists: false`) or move the enrichment into the ETH-OAN pack.
@@ -202,11 +199,11 @@ Run after the ETH pack is loaded, in this order. Each file is one transaction an
 |---|---|---|
 | `tests/run.sh ui` | `tests/ui/*.test.ts`: catalog/lookup rule, CSV import rules, certification dropdown and badge, Data Source label, Group suggestions | `node:22-alpine` |
 | `tests/run.sh api` | `tests/api/test_sitecustomize.py`: settings preload (PR #22), table_type rules and storage, Group-only edits, `get_list` passthrough, validation, geo attributes, standalone checker identity, both hook copies identical | the official `openg2p/master-data-api` image (override with `API_IMAGE=…`) |
-| `tests/run.sh sql` | Runs the three SQL files twice on a throwaway copy of the local database. Checks the result after the first run, then that the second run changes nothing | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
+| `tests/run.sh sql` | `tests/sql/test_hook_triggers.sh`: installs the hook's `mds_id` and certification triggers on a throwaway copy of the local database and checks them (JSON-null save, new value, next version, catalogue vs lookup) | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |
 
 Run `ui` and `api` before every merge that touches `ui/overrides/` or `sitecustomize.py`, and `api`
-again after changing the API image tag. Run `sql` after any change under `data/`.
+again after changing the API image tag. Run `sql` and `e2e` after changing the triggers in `sitecustomize.py`.
 
 ## 9. Known limitations
 
@@ -217,7 +214,9 @@ again after changing the API image tag. Run `sql` after any change under `data/`
 - Integrations is a UI prototype with no backend.
 - Fixed: the `mds_id` trigger used to turn an entry saved with no fields (`attributes` = JSON
   `null`) into an array (`[null, {"mds_id": "AS-1"}]`). The API then failed on the whole list
-  (`Input should be a valid dictionary`, `'list' object has no attribute 'items'`). Re-running
-  `migrate_coss_extensions_to_eth.sql` installs the fixed trigger and repairs such rows.
+  (`Input should be a valid dictionary`, `'list' object has no attribute 'items'`). The hook installs
+  the fixed trigger at API start. Rows broken earlier were repaired by the removed migration SQL; if a
+  database still has any (`SELECT count(*) FROM g2p_list_version_values WHERE jsonb_typeof(attributes) = 'array'`),
+  run its section 2b once (`git show 446bba2:data/migrate_coss_extensions_to_eth.sql`).
 - The geo name fallback picks one row when a region has two units with the same name (for example
   "Sululta"). It prefers the one under the right zone, then the lowest P-code.

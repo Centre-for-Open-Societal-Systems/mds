@@ -2,7 +2,7 @@
  * certification_status on catalog values.
  *
  * The stored spelling is upper case (CERTIFIED / UNCERTIFIED / PROVISIONAL), the same as the
- * extension SQL, scripts/install_auto_certification_triggers.sql and the staging schemas. When a
+ * API hook's certification trigger, the ETH-OAN pack JSON and the staging schemas. When a
  * list's schema declares its own enum, those values are used instead, so the dialog never offers a
  * value the API would reject.
  */
