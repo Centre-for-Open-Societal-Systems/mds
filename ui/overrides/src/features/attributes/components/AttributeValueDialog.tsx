@@ -8,7 +8,8 @@ import { toast } from "react-toastify";
 import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
 import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import TypedAttributeFields from "@/features/catalogue/components/TypedAttributeFields";
-import { ErrorBox, Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
+import { Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
+import { checkEntryAttributes, explainSaveError, problemText, type FieldProblem } from "@/features/catalogue/entryErrors";
 import { isCatalogDataset } from "@/features/catalogue/classification";
 import { certificationLabel, certificationOptions, initialCertification } from "@/features/catalogue/certification";
 import type {
@@ -94,7 +95,9 @@ export default function AttributeValueDialog({
     );
     const [error, setError] = useState("");
     const [displayError, setDisplayError] = useState("");
-    const [saveError, setSaveError] = useState<string | null>(null);
+    // What stops the entry from being saved, each naming its field (G2R-810). Code and Label
+    // problems are shown under those fields instead (error / displayError).
+    const [problems, setProblems] = useState<FieldProblem[]>([]);
     const [saving, setSaving] = useState(false);
 
     // Is this entry (same value_id) in the latest published version? Then its code is fixed.
@@ -144,9 +147,12 @@ export default function AttributeValueDialog({
         const displayMissing = mode === "add" && !finalDisplay;
         setDisplayError(displayMissing ? t("value_display_required") : "");
         setError(finalCode ? "" : t("value_code_required"));
-        if (displayMissing || !finalCode) return;
+        // The catalogue's own fields, checked against its schema before anything is sent.
+        // certification_status is set by its own dropdown; mds_id is assigned by the server.
+        const fieldProblems = checkEntryAttributes(list.attribute_schema, attributes, ["certification_status", "mds_id"]);
+        setProblems(fieldProblems);
+        if (displayMissing || !finalCode || fieldProblems.length) return;
 
-        setSaveError(null);
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
         delete finalAttributes.mds_id;
@@ -173,9 +179,16 @@ export default function AttributeValueDialog({
             onSuccess?.();
             onClose();
         } catch (e) {
-            const message = errorMessage(e);
-            setSaveError(message);
-            toast.error(message);
+            // The API names the field by its key and in schema terms ("attributes invalid at (root):
+            // Additional properties are not allowed ..."); show which field and what to do instead.
+            const explained = explainSaveError(errorMessage(e), list.attribute_schema);
+            const codeProblem = explained.find((p) => p.field === "value_code");
+            const displayProblem = explained.find((p) => p.field === "display");
+            if (codeProblem) setError(problemText(codeProblem));
+            if (displayProblem) setDisplayError(problemText(displayProblem));
+            const rest = explained.filter((p) => p !== codeProblem && p !== displayProblem);
+            setProblems(rest);
+            toast.error(explained.length === 1 ? problemText(explained[0]) : `${explained.length} fields need fixing`);
         } finally {
             setSaving(false);
         }
@@ -345,7 +358,21 @@ export default function AttributeValueDialog({
                     ) : null}
                 </div>
 
-                <ErrorBox message={saveError} />
+                {problems.length > 0 ? (
+                    <div className="rounded border border-red-200 bg-red-50 px-4 py-2 text-[14px] text-red-700" role="alert">
+                        {problems.length > 1 || problems[0].label ? (
+                            <p className="font-semibold">Please fix before saving:</p>
+                        ) : null}
+                        <ul className={problems.length > 1 || problems[0].label ? "mt-1 list-disc pl-5 space-y-0.5" : ""}>
+                            {problems.map((p, i) => (
+                                <li key={`${p.field ?? ""}-${i}`}>
+                                    {p.label ? <b>{p.label}</b> : null}
+                                    {p.label ? ` ${p.message}` : p.message}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                ) : null}
 
                 {/* Footer Buttons */}
                 <div className="flex gap-4 w-full justify-end pt-3 border-t border-gray-200">
