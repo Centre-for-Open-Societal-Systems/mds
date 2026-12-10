@@ -84,7 +84,7 @@ test("anything else is kept, without the error code", () => {
     ]);
 });
 
-test("checks before saving: required, type, range, allowed values, length, pattern", () => {
+test("checks before saving: missing, type, range, allowed values, length", () => {
     const problems = checkEntryAttributes(SEED, {
         research_centre: "DDSSXX",
         isolation_distance: 1.5,
@@ -99,9 +99,32 @@ test("checks before saving: required, type, range, allowed values, length, patte
         "Isolation Distance (m) must be a whole number",
         "Yield must be at most 100",
         "Seed class must be one of: BASIC, CERTIFIED",
-        "Release year is not in the expected format",
     ]);
     assert.deepEqual(checkEntryAttributes(SEED, { official_name: "SDEW", isolation_distance: 0, release_year: "2025" }), []);
+});
+
+// Review of #33: the check must never block what the API (python-jsonschema) accepts.
+test("never stricter than the server: [] and \"\" are present, unions accept each type, length counts code points", () => {
+    const schema = {
+        required: ["regions", "note"],
+        properties: {
+            regions: { type: "array", items: { type: "string" } },
+            note: { type: "string" },
+            initial: { type: "string", maxLength: 1 },
+            size: { type: ["integer", "string"] },
+            maybe: { type: ["number", "null"], minimum: 0 },
+            code: { type: "string", pattern: "^[A-Z]+$" },
+        },
+    };
+    assert.deepEqual(checkEntryAttributes(schema, { regions: [], note: "", initial: "😀", size: "large", maybe: null, code: "abc" }), []);
+    assert.deepEqual(checkEntryAttributes(schema, { regions: [], note: "", size: 3 }), []);
+    assert.deepEqual(checkEntryAttributes(schema, { regions: [], note: "", initial: "😀😀" }).map(problemText), [
+        "Initial must be at most 1 characters",
+    ]);
+    assert.deepEqual(checkEntryAttributes(schema, { regions: [], note: "", size: true }).map(problemText), [
+        "Size must be a whole number or text",
+    ]);
+    assert.deepEqual(checkEntryAttributes(schema, {}).map(problemText), ["Regions is required", "Note is required"]);
 });
 
 test("skipped fields and schemas without properties", () => {

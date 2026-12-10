@@ -2,7 +2,7 @@
  * Readable, per-field errors for a list entry (G2R-810).
  *
  * - checkEntryAttributes: checks an entry's fields against the list's schema before saving, so the
- *   person sees what to fix without a round trip.
+ *   person sees what to fix without a round trip. It refuses only what the server refuses.
  * - explainSaveError: turns the API's message (e.g. "value 'DESS': attributes invalid at (root):
  *   Additional properties are not allowed ('certification_status' was unexpected) (G2P-CAT-400)")
  *   into "Certification Status: ..." problems naming the field by its title.
@@ -66,8 +66,26 @@ const TYPE_WORDS: Record<string, string> = {
     object: "a group of values",
 };
 
-function isEmpty(v: unknown): boolean {
-    return v === undefined || v === null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
+/** Whether a value has a JSON Schema type, as python-jsonschema (Draft 2020-12) decides it. */
+function hasType(v: unknown, type: string): boolean {
+    switch (type) {
+        case "null":
+            return v === null;
+        case "boolean":
+            return typeof v === "boolean";
+        case "integer":
+            return typeof v === "number" && Number.isInteger(v);
+        case "number":
+            return typeof v === "number" && Number.isFinite(v);
+        case "string":
+            return typeof v === "string";
+        case "array":
+            return Array.isArray(v);
+        case "object":
+            return typeof v === "object" && v !== null && !Array.isArray(v);
+        default:
+            return true; // a type this check does not know is left to the server
+    }
 }
 
 function show(v: unknown): string {
@@ -75,9 +93,16 @@ function show(v: unknown): string {
 }
 
 /**
- * Problems with an entry's fields, checked against the list's schema: required fields, type,
- * minimum / maximum, length, pattern and allowed values. Fields named in `skip` are not checked
- * (the dialog sets them itself, e.g. certification_status).
+ * Problems with an entry's fields, checked against the list's schema before saving: a required
+ * field that is missing, a value of none of the allowed types, a number out of range, a text too
+ * short or too long, a value outside the allowed list.
+ *
+ * The server's JSON Schema check (python-jsonschema) stays the authority: this refuses only what
+ * it refuses too, so a save the API would accept is never blocked. Hence: "required" means the
+ * field is absent ([] and "" are present); a union type accepts any of its types; text length is
+ * counted in code points, as Python's len() does; `pattern` is not checked here, because browser
+ * and Python regular expressions differ, and the server's message for it is explained instead
+ * (explainSaveError). Fields named in `skip` are not checked (the dialog sets them itself).
  */
 export function checkEntryAttributes(schema: Schema, attrs: Record<string, unknown>, skip: string[] = []): FieldProblem[] {
     const out: FieldProblem[] = [];
@@ -87,20 +112,19 @@ export function checkEntryAttributes(schema: Schema, attrs: Record<string, unkno
         const label = fieldLabel(schema, name);
         const add = (message: string) => out.push({ field: name, label, message });
         const v = attrs[name];
-        if (isEmpty(v)) {
+        if (v === undefined) {
             if (required.has(name)) add("is required");
             continue;
         }
         const types = typesOf(prop);
-        if (types.length && !types.includes("number") && types.includes("integer") && !Number.isInteger(v)) {
-            add("must be a whole number");
+        const nullable = Array.isArray(prop.type) && prop.type.includes("null");
+        if (types.length && !types.some((t) => hasType(v, t)) && !(nullable && v === null)) {
+            const words = types.map((t) => TYPE_WORDS[t] ?? t);
+            add(`must be ${words.join(" or ")}`);
             continue;
         }
-        if (types.length === 1 && types[0] === "number" && typeof v !== "number") {
-            add("must be a number");
-            continue;
-        }
-        if (Array.isArray(prop.enum) && !prop.enum.some((e) => e === v)) {
+        const scalar = v === null || typeof v !== "object";
+        if (Array.isArray(prop.enum) && scalar && !prop.enum.some((e) => e === v)) {
             add(`must be one of: ${prop.enum.map(show).join(", ")}`);
             continue;
         }
@@ -108,18 +132,11 @@ export function checkEntryAttributes(schema: Schema, attrs: Record<string, unkno
             if (typeof prop.minimum === "number" && v < prop.minimum) add(`must be at least ${prop.minimum}`);
             else if (typeof prop.maximum === "number" && v > prop.maximum) add(`must be at most ${prop.maximum}`);
         } else if (typeof v === "string") {
-            if (typeof prop.minLength === "number" && v.length < prop.minLength) {
+            const length = Array.from(v).length; // code points, like Python's len()
+            if (typeof prop.minLength === "number" && length < prop.minLength) {
                 add(`must be at least ${prop.minLength} characters`);
-            } else if (typeof prop.maxLength === "number" && v.length > prop.maxLength) {
+            } else if (typeof prop.maxLength === "number" && length > prop.maxLength) {
                 add(`must be at most ${prop.maxLength} characters`);
-            } else if (typeof prop.pattern === "string") {
-                let ok = true;
-                try {
-                    ok = new RegExp(prop.pattern, "u").test(v);
-                } catch {
-                    ok = true; // a pattern the browser cannot compile is left to the server
-                }
-                if (!ok) add("is not in the expected format");
             }
         }
     }
