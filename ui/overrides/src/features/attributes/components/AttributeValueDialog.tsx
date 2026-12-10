@@ -93,6 +93,7 @@ export default function AttributeValueDialog({
         Boolean(value?.display_i18n && Object.keys(value.display_i18n).length > 0)
     );
     const [error, setError] = useState("");
+    const [displayError, setDisplayError] = useState("");
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
@@ -109,6 +110,7 @@ export default function AttributeValueDialog({
     // Requirement 6: Automated code generation from display name
     const handleDisplayChange = (val: string) => {
         setDisplay(val);
+        if (val.trim()) setDisplayError("");
         if (mode === "add" && !codeUserEdited) {
             const auto = val
                 .trim()
@@ -128,28 +130,22 @@ export default function AttributeValueDialog({
     const schemaPropsCount = Object.keys(list.attribute_schema?.properties ?? {}).length;
 
     const handleSubmit = async () => {
+        // Label and Code are both required, as the form marks them: an empty one is an error,
+        // never filled in silently (no made-up "<LIST>_<n>" code, no code copied into the label).
+        const finalDisplay = display.trim();
         let finalCode = code.trim();
-        // If code was not entered, auto-generate from display or fallback
-        if (!finalCode && display.trim()) {
-            finalCode = display
-                .trim()
+        // A new entry's code may be left to the auto-generation from the label.
+        if (!finalCode && mode === "add" && finalDisplay) {
+            finalCode = finalDisplay
                 .toUpperCase()
                 .replace(/[^A-Z0-9]+/g, "_")
                 .replace(/^_+|_+$/g, "");
         }
-        if (!finalCode && mode === "add") {
-            const prefix = (list.list_code || list.list_id || "ENTRY")
-                .toUpperCase()
-                .replace(/[^A-Z0-9]+/g, "_");
-            finalCode = `${prefix}_${(allValues.length + 1).toString().padStart(3, "0")}`;
-        }
+        const displayMissing = mode === "add" && !finalDisplay;
+        setDisplayError(displayMissing ? t("value_display_required") : "");
+        setError(finalCode ? "" : t("value_code_required"));
+        if (displayMissing || !finalCode) return;
 
-        if (!finalCode) {
-            setError(t("value_code_required"));
-            return;
-        }
-
-        setError("");
         setSaveError(null);
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
@@ -161,7 +157,7 @@ export default function AttributeValueDialog({
         }
         const item: DraftValueInput = {
             value_code: finalCode,
-            display: display.trim() || finalCode,
+            display: finalDisplay || finalCode,
             display_i18n: displayI18n,
             sort_order: Number(sortOrder) || 0,
             attributes: Object.keys(finalAttributes).length ? finalAttributes : null,
@@ -217,6 +213,7 @@ export default function AttributeValueDialog({
                             placeholder="Enter entry display name..."
                             autoFocus={mode === "add"}
                         />
+                        {displayError && <p className="text-[14px] text-red-500 mt-1">{displayError}</p>}
                     </Field>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
