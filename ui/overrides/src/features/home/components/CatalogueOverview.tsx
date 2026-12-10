@@ -51,6 +51,10 @@ const datasetHref = (listId: string) => `/datasets/${encodeURIComponent(listId)}
 
 const isCatalogItem = (item: ListSummary) => isCatalogDataset(item);
 
+// With ?type= so the sidebar highlights All Catalogues or All Lookups at once.
+const listHref = (item: ListSummary) =>
+    `${datasetHref(item.list_id)}?type=${isCatalogItem(item) ? "catalog" : "lookup"}`;
+
 function SectionTitle({ title, href, linkLabel }: { title: string; href?: string; linkLabel?: string }) {
     return (
         <div className="mb-3 flex items-center justify-between gap-3">
@@ -201,7 +205,7 @@ export default function CatalogueOverview() {
                 key: `list:${l.list_id}`,
                 label: label(l),
                 sub: `${isCatalogItem(l) ? "Catalogue" : "Lookup"} · v${l.open_draft_version_no}`,
-                href: datasetHref(l.list_id),
+                href: listHref(l),
                 status: l.open_draft_status,
                 canAct:
                     l.open_draft_status === "SUBMITTED" ? can(ACTIONS.listPublish) : can(ACTIONS.listEdit),
@@ -416,7 +420,7 @@ export default function CatalogueOverview() {
                                         {g.lists.map((l) => (
                                             <Link
                                                 key={l.list_id}
-                                                href={datasetHref(l.list_id)}
+                                                href={listHref(l)}
                                                 title={l.list_code ?? l.list_id}
                                                 className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] font-medium text-gray-800 shadow-2xs transition-colors hover:border-[#ED7C22] hover:text-black"
                                             >
