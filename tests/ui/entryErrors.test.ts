@@ -1,0 +1,112 @@
+// Readable, per-field errors for a list entry (G2R-810).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    checkEntryAttributes,
+    explainSaveError,
+    fieldLabel,
+    problemText,
+} from "../../ui/overrides/src/features/catalogue/entryErrors.ts";
+
+const SEED = {
+    type: "object",
+    required: ["official_name"],
+    additionalProperties: false,
+    properties: {
+        official_name: { type: "string", title: "Official name" },
+        research_centre: { type: "string", title: "Research centre", maxLength: 5 },
+        crop: { type: "string", title: "Crop", "x-list-ref": "CROP_COMMODITY" },
+        regions: { type: "array", title: "Regions", items: { type: "string", "x-list-ref": "REGION" } },
+        isolation_distance: { type: "integer", title: "Isolation Distance (m)", minimum: 0 },
+        yield: { type: "number", title: "Yield", maximum: 100 },
+        seed_class: { type: "string", title: "Seed class", enum: ["BASIC", "CERTIFIED"] },
+        release_year: { type: "string", title: "Release year", pattern: "^[0-9]{4}$" },
+        no_title_field: { type: "string" },
+    },
+};
+
+test("the ticket's message names Certification Status and says what to do", () => {
+    const raw =
+        "value 'DESS': attributes invalid at (root): Additional properties are not allowed ('certification_status' was unexpected) (G2P-CAT-400)";
+    const [p, ...rest] = explainSaveError(raw, SEED);
+    assert.equal(rest.length, 0);
+    assert.equal(p.field, "certification_status");
+    assert.equal(p.label, "Certification Status");
+    assert.match(problemText(p), /^Certification Status is not one of this catalogue's fields.*Add Fields & Rules/);
+    assert.doesNotMatch(problemText(p), /G2P-CAT|DESS|\(root\)/);
+});
+
+test("several unexpected fields: one problem each", () => {
+    const raw = "value 'X': attributes invalid at (root): Additional properties are not allowed ('a_b', 'mds_id' were unexpected)";
+    assert.deepEqual(
+        explainSaveError(raw, SEED).map((p) => p.label),
+        ["A b", "ID"],
+    );
+});
+
+test("required, type, range, allowed values, length and pattern messages from the API", () => {
+    const at = (where: string, msg: string) =>
+        problemText(explainSaveError(`value 'X': attributes invalid at ${where}: ${msg} (G2P-CAT-400)`, SEED)[0]);
+    assert.equal(at("(root)", "'official_name' is a required property"), "Official name is required");
+    assert.equal(at("isolation_distance", "'abc' is not of type 'integer'"), "Isolation Distance (m) must be a whole number");
+    assert.equal(at("isolation_distance", "-1 is less than the minimum of 0"), "Isolation Distance (m) must be at least 0");
+    assert.equal(at("yield", "120 is greater than the maximum of 100"), "Yield must be at most 100");
+    assert.equal(at("seed_class", "'X' is not one of ['BASIC', 'CERTIFIED']"), "Seed class must be one of: BASIC, CERTIFIED");
+    assert.equal(at("research_centre", "'DDSSXX' is too long"), "Research centre must be at most 5 characters");
+    assert.equal(at("release_year", "'20x5' does not match '^[0-9]{4}$'"), "Release year is not in the expected format");
+    assert.equal(at("regions/0", "5 is not of type 'string'"), "Regions must be text");
+});
+
+test("an unknown code in a referenced list names the field that refers to it", () => {
+    const [p] = explainSaveError("value 'X': ['TEF'] are not values of list CROP_COMMODITY (version 6, in effect now) (G2P-CAT-400)", SEED);
+    assert.equal(p.field, "crop");
+    assert.equal(problemText(p), "Crop [TEF] is not in the published CROP_COMMODITY list. Pick a value from the list");
+    const [q] = explainSaveError(
+        "value 'X': ['ET99'] are not values of list REGION (version 2, in effect now); ['ET99'] exist only in the unpublished draft (version 3) of REGION — publish REGION first",
+        SEED,
+    );
+    assert.equal(q.field, "regions");
+    assert.match(problemText(q), /publish REGION first/);
+});
+
+test("Code and Label errors go to the dialog's own fields", () => {
+    assert.deepEqual(explainSaveError("value_code TEFF is already used by value teff (G2P-CAT-409)", SEED)[0].field, "value_code");
+    assert.deepEqual(explainSaveError("display is required for new value TEFF (G2P-CAT-400)", SEED)[0], {
+        field: "display",
+        label: "Label",
+        message: "is required",
+    });
+});
+
+test("anything else is kept, without the error code", () => {
+    assert.deepEqual(explainSaveError("list CROP has no open draft (G2P-CAT-404)", SEED), [
+        { field: null, label: "", message: "list CROP has no open draft" },
+    ]);
+});
+
+test("checks before saving: required, type, range, allowed values, length, pattern", () => {
+    const problems = checkEntryAttributes(SEED, {
+        research_centre: "DDSSXX",
+        isolation_distance: 1.5,
+        yield: 120,
+        seed_class: "OTHER",
+        release_year: "20x5",
+        crop: "",
+    });
+    assert.deepEqual(problems.map(problemText), [
+        "Official name is required",
+        "Research centre must be at most 5 characters",
+        "Isolation Distance (m) must be a whole number",
+        "Yield must be at most 100",
+        "Seed class must be one of: BASIC, CERTIFIED",
+        "Release year is not in the expected format",
+    ]);
+    assert.deepEqual(checkEntryAttributes(SEED, { official_name: "SDEW", isolation_distance: 0, release_year: "2025" }), []);
+});
+
+test("skipped fields and schemas without properties", () => {
+    const schema = { required: ["certification_status"], properties: { certification_status: { enum: ["CERTIFIED"] } } };
+    assert.deepEqual(checkEntryAttributes(schema, {}, ["certification_status"]), []);
+    assert.deepEqual(checkEntryAttributes(null, { a: 1 }), []);
+    assert.equal(fieldLabel(SEED, "no_title_field"), "No title field");
+});
