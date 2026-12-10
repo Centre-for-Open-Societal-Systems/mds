@@ -158,6 +158,13 @@ export default function AttributeValueDialog({
         return null;
     };
 
+    // A fresh id for a new entry. crypto.randomUUID needs a secure context (https or localhost),
+    // which the UI always has; the fallback only keeps an odd context from failing outright.
+    const newValueId = (): string =>
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+
     const handleSubmit = async () => {
         // Label and Code are both required, as the form marks them: an empty one is an error,
         // never filled in silently (no made-up "<LIST>_<n>" code, no code copied into the label).
@@ -194,7 +201,12 @@ export default function AttributeValueDialog({
             sort_order: Number(sortOrder) || 0,
             attributes: Object.keys(finalAttributes).length ? finalAttributes : null,
         };
-        if (value) item.value_id = value.value_id;
+        // A new entry goes with an id of its own (G2R-814, review of #35). upsert_draft_values
+        // matches an entry sent without an id by its code and updates it; with an id it refuses a
+        // code another entry has (409, "already used by value"), inside the transaction that locks
+        // the list. So two people saving the same new code at once cannot overwrite each other:
+        // the second one gets the error. CSV import sends no id and keeps its upsert.
+        item.value_id = value ? value.value_id : newValueId();
         if (list.is_hierarchical) item.parent_code = parent || null;
         try {
             // G2R-814: the API updates the entry that has this code when a new one is sent with it,
@@ -222,11 +234,23 @@ export default function AttributeValueDialog({
             const explained = explainSaveError(errorMessage(e), list.attribute_schema);
             const codeProblem = explained.find((p) => p.field === "value_code");
             const displayProblem = explained.find((p) => p.field === "display");
-            if (codeProblem) setError(problemText(codeProblem));
+            let codeText = codeProblem ? problemText(codeProblem) : "";
+            // Someone else saved this code first (the API refused it): name the entry that has it.
+            if (codeProblem && mode === "add") {
+                const taken = await findValueByCode(finalCode).catch(() => null);
+                if (taken) codeText = duplicateCodeMessage(finalCode, taken);
+            }
+            if (codeProblem) setError(codeText);
             if (displayProblem) setDisplayError(problemText(displayProblem));
             const rest = explained.filter((p) => p !== codeProblem && p !== displayProblem);
             setProblems(rest);
-            toast.error(explained.length === 1 ? problemText(explained[0]) : `${explained.length} fields need fixing`);
+            toast.error(
+                explained.length > 1
+                    ? `${explained.length} fields need fixing`
+                    : codeProblem
+                      ? codeText
+                      : problemText(explained[0]),
+            );
         } finally {
             setSaving(false);
         }
