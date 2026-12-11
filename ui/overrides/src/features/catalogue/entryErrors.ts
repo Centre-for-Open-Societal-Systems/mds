@@ -211,7 +211,7 @@ export function explainSaveError(raw: string, schema: Schema): FieldProblem[] {
         return [{ field: null, label: "", message: `The ${list} list ${rest}` }];
     }
 
-    if ((m = text.match(/^value_code (\S+) is already used by value (\S+)$/))) {
+    if ((m = text.match(/^value_code (\S+) is already used (?:by value \S+|in this list)$/))) {
         return [{ field: "value_code", label: "Code", message: `${m[1]} is already used by another entry. Use a different code.` }];
     }
     if (/^display is required for new value /.test(text)) {
@@ -226,4 +226,18 @@ export function explainSaveError(raw: string, schema: Schema): FieldProblem[] {
 /** "Label: message" for a problem (or just the message when it is not about one field). */
 export function problemText(p: FieldProblem): string {
     return p.label ? `${p.label} ${p.message}` : p.message;
+}
+
+/**
+ * Message for a new entry whose code another entry already has (G2R-814). The API's
+ * upsert_draft_values matches an entry sent without a value_id by its code and updates that entry,
+ * so the dialog must stop a new entry with a code in use instead of sending it: saving it would
+ * overwrite (or bring back) the existing entry.
+ */
+export function duplicateCodeMessage(code: string, existing: { display?: string | null; status?: string | null }): string {
+    const label = (existing.display ?? "").trim();
+    const who = label && label !== code ? `"${label}"` : "another entry";
+    const inactive = existing.status === "RETIRED" ? " (inactive)" : "";
+    const what = existing.status === "RETIRED" ? "Use a different code, or make that entry active again" : "Use a different code, or edit that entry instead";
+    return `Code ${code} is already used by ${who}${inactive}. ${what}.`;
 }

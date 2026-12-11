@@ -5,11 +5,17 @@ import { useLocale, useTranslations } from "next-intl";
 import { ChevronDown, ChevronRight, Lock, Sparkles, Layers } from "lucide-react";
 import Button from "@/components/Button";
 import { toast } from "react-toastify";
-import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
+import { CatalogueApiError, errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
 import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import TypedAttributeFields from "@/features/catalogue/components/TypedAttributeFields";
 import { Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
-import { checkEntryAttributes, explainSaveError, problemText, type FieldProblem } from "@/features/catalogue/entryErrors";
+import {
+    checkEntryAttributes,
+    duplicateCodeMessage,
+    explainSaveError,
+    problemText,
+    type FieldProblem,
+} from "@/features/catalogue/entryErrors";
 import { isCatalogDataset } from "@/features/catalogue/classification";
 import { certificationLabel, certificationOptions, initialCertification } from "@/features/catalogue/certification";
 import type {
@@ -132,6 +138,26 @@ export default function AttributeValueDialog({
 
     const schemaPropsCount = Object.keys(list.attribute_schema?.properties ?? {}).length;
 
+    // The entry that already has this code, in the open draft or else the published version, inactive
+    // ones included; null when the code is free. G2P-CAT-404 is the API's "not there" (no such code,
+    // no draft, nothing published yet); any other error is passed on.
+    const findValueByCode = async (valueCode: string): Promise<ListValue | null> => {
+        for (const version of ["draft", "latest"] as const) {
+            try {
+                const res = await call<GetListValueResponse>("get_list_value", {
+                    list_code: list.list_id,
+                    value_code: valueCode,
+                    version,
+                });
+                if (res.payload?.value) return res.payload.value;
+            } catch (e) {
+                if (e instanceof CatalogueApiError && e.code === "G2P-CAT-404") continue;
+                throw e;
+            }
+        }
+        return null;
+    };
+
     const handleSubmit = async () => {
         // Label and Code are both required, as the form marks them: an empty one is an error,
         // never filled in silently (no made-up "<LIST>_<n>" code, no code copied into the label).
@@ -168,9 +194,28 @@ export default function AttributeValueDialog({
             sort_order: Number(sortOrder) || 0,
             attributes: Object.keys(finalAttributes).length ? finalAttributes : null,
         };
+        // Editing sends the entry's own id. A new entry sends no id, so the API gives it the code
+        // as its id (registries read value_id), and create_only (G2R-814, review of #35): the API
+        // hook then refuses the save (G2P-CAT-409) if the code is already in the draft, in the same
+        // transaction that locks the list, instead of updating that entry. Two people saving one
+        // new code at once cannot overwrite each other. CSV import does not send it and keeps its
+        // upsert by code.
         if (value) item.value_id = value.value_id;
+        else item.create_only = true;
         if (list.is_hierarchical) item.parent_code = parent || null;
         try {
+            // G2R-814: the API updates the entry that has this code when a new one is sent with it,
+            // so a new entry must never reuse a code. Checked on the loaded entries first, then with
+            // the API (other pages, inactive entries).
+            if (mode === "add") {
+                const existing = allValues.find((v) => v.value_code === finalCode) ?? (await findValueByCode(finalCode));
+                if (existing) {
+                    const message = duplicateCodeMessage(finalCode, existing);
+                    setError(message);
+                    toast.error(message);
+                    return;
+                }
+            }
             await call<UpsertDraftValuesResponse>("upsert_draft_values", {
                 list_code: list.list_id,
                 values: [item],
@@ -184,11 +229,23 @@ export default function AttributeValueDialog({
             const explained = explainSaveError(errorMessage(e), list.attribute_schema);
             const codeProblem = explained.find((p) => p.field === "value_code");
             const displayProblem = explained.find((p) => p.field === "display");
-            if (codeProblem) setError(problemText(codeProblem));
+            let codeText = codeProblem ? problemText(codeProblem) : "";
+            // Someone else saved this code first (the API refused it): name the entry that has it.
+            if (codeProblem && mode === "add") {
+                const taken = await findValueByCode(finalCode).catch(() => null);
+                if (taken) codeText = duplicateCodeMessage(finalCode, taken);
+            }
+            if (codeProblem) setError(codeText);
             if (displayProblem) setDisplayError(problemText(displayProblem));
             const rest = explained.filter((p) => p !== codeProblem && p !== displayProblem);
             setProblems(rest);
-            toast.error(explained.length === 1 ? problemText(explained[0]) : `${explained.length} fields need fixing`);
+            toast.error(
+                explained.length > 1
+                    ? `${explained.length} fields need fixing`
+                    : codeProblem
+                      ? codeText
+                      : problemText(explained[0]),
+            );
         } finally {
             setSaving(false);
         }

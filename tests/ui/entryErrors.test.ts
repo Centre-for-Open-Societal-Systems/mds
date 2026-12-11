@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     checkEntryAttributes,
+    duplicateCodeMessage,
     explainSaveError,
     fieldLabel,
     problemText,
@@ -132,4 +133,30 @@ test("skipped fields and schemas without properties", () => {
     assert.deepEqual(checkEntryAttributes(schema, {}, ["certification_status"]), []);
     assert.deepEqual(checkEntryAttributes(null, { a: 1 }), []);
     assert.equal(fieldLabel(SEED, "no_title_field"), "No title field");
+});
+
+test("G2R-814: a new entry with a code in use names the entry it would overwrite", () => {
+    assert.equal(
+        duplicateCodeMessage("BREED_CATTLE_FOGERA", { display: "Fogera", status: "ACTIVE" }),
+        'Code BREED_CATTLE_FOGERA is already used by "Fogera". Use a different code, or edit that entry instead.',
+    );
+    assert.equal(
+        duplicateCodeMessage("OLD", { display: "Old breed", status: "RETIRED" }),
+        'Code OLD is already used by "Old breed" (inactive). Use a different code, or make that entry active again.',
+    );
+    assert.equal(
+        duplicateCodeMessage("X", { display: "X" }),
+        "Code X is already used by another entry. Use a different code, or edit that entry instead.",
+    );
+});
+
+test("the API's code-in-use errors (new or changed code) go under Code", () => {
+    for (const raw of [
+        "value_code TEFF is already used by value teff (G2P-CAT-409)",
+        "value_code TEFF is already used in this list (G2P-CAT-409)",
+    ]) {
+        const [p] = explainSaveError(raw, SEED);
+        assert.equal(p.field, "value_code");
+        assert.equal(problemText(p), "Code TEFF is already used by another entry. Use a different code.");
+    }
 });

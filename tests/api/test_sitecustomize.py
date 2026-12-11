@@ -606,3 +606,90 @@ def test_setting_type_to_catalog_certifies_the_open_draft(hook, list_service, mo
     statements = " ".join(sql for sql, _ in session.sql)
     assert "SET attribute_schema" in statements and "certification_status" in statements
     assert session.sql[-1][0] == "COMMIT"
+
+
+# ---------------------------------------------------------------------------
+# Create-only entries (G2R-814, review of #35)
+# ---------------------------------------------------------------------------
+
+
+@needs_upstream
+def test_draft_values_accept_create_only():
+    from openg2p_gen2_master_data.schemas.g2p_catalogue import DraftValueInput, UpsertDraftValuesPayload
+
+    payload = UpsertDraftValuesPayload(
+        list_code="CROP_COMMODITY", values=[{"value_code": "TEFF", "display": "Teff", "create_only": True}]
+    )
+    assert payload.values[0].create_only is True
+    assert payload.values[0].value_id is None  # the API then uses the code as value_id
+    plain = DraftValueInput(value_code="TEFF")
+    assert plain.create_only is None and "create_only" not in plain.model_fields_set
+
+
+@needs_upstream
+def test_upsert_and_values_map_are_patched():
+    import openg2p_gen2_master_data.services.g2p_catalogue_list_service as ls
+
+    assert ls.G2PCatalogueListService.upsert_draft_values.__name__ == "_patched_upsert_draft_values"
+    assert ls.G2PCatalogueListService._values_map.__name__ == "_patched_values_map"
+
+
+class _Row:
+    def __init__(self, value_id, value_code):
+        self.value_id, self.value_code = value_id, value_code
+
+
+@needs_upstream
+def test_create_only_conflicts(hook):
+    rows = {"teff": _Row("teff", "TEFF"), "renamed": _Row("renamed", "OLD_CODE")}
+    assert hook._create_only_conflicts(rows, [("TEFF", None)]) == ("TEFF", "teff")  # code in use
+    assert hook._create_only_conflicts(rows, [("NEW", "renamed")]) == ("NEW", "renamed")  # id in use
+    assert hook._create_only_conflicts(rows, [("NEW", None)]) is None
+    assert hook._create_only_conflicts(rows, [("NEW", None), ("NEW", None)]) == ("NEW", "NEW")
+
+
+class _Session:
+    """Answers the select in the upstream _values_map with fixed rows."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def execute(self, _stmt):
+        rows = self._rows
+
+        class _Result:
+            def scalars(self):
+                class _S:
+                    def all(self):
+                        return rows
+
+                return _S()
+
+        return _Result()
+
+
+@needs_upstream
+def test_values_map_refuses_a_create_only_code_in_use_once(hook):
+    import asyncio
+
+    from openg2p_gen2_master_data.services.catalogue_common import CatalogueError
+    import openg2p_gen2_master_data.services.g2p_catalogue_list_service as ls
+
+    service = ls.G2PCatalogueListService.__new__(ls.G2PCatalogueListService)
+    session = _Session([_Row("teff", "TEFF")])
+
+    async def run():
+        # Without create_only (CSV import, API sync): nothing is refused.
+        assert set(await service._values_map(session, "CROP_COMMODITY", 2)) == {"teff"}
+        token = hook._create_only_entries.set([("TEFF", None)])
+        try:
+            with pytest.raises(CatalogueError) as err:
+                await service._values_map(session, "CROP_COMMODITY", 2)
+            assert err.value.code == "G2P-CAT-409"
+            assert err.value.message == "value_code TEFF is already used by value teff"
+            # Only the upsert's own read is checked: the next read in the same request passes.
+            assert set(await service._values_map(session, "CROP_COMMODITY", 2)) == {"teff"}
+        finally:
+            hook._create_only_entries.reset(token)
+
+    asyncio.run(run())
