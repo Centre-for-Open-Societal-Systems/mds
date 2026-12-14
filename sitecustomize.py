@@ -576,6 +576,7 @@ try:
         UpdateListPayload,
         GeoUnit,
         DraftUnitInput,
+        DraftValueInput,
     )
 
     if not hasattr(G2PAttribute, "table_type"):
@@ -593,6 +594,13 @@ try:
     UpdateListPayload.model_fields["table_type"] = FieldInfo(annotation=Optional[str], default=None)
     GeoUnit.model_fields["attributes"] = FieldInfo(annotation=Optional[Dict[str, Any]], default=None)
     DraftUnitInput.model_fields["attributes"] = FieldInfo(annotation=Optional[Dict[str, Any]], default=None)
+    # G2R-814: an entry that must be new (the New entry dialog); see _patched_upsert_draft_values.
+    DraftValueInput.model_fields["create_only"] = FieldInfo(
+        annotation=Optional[bool],
+        default=None,
+        description="Add only: refuse (G2P-CAT-409) when the code or value_id is already in the draft, "
+        "instead of updating that entry. Without it, an entry is matched by its code and updated.",
+    )
 
     for _name, obj in vars(cat_schemas).items():
         if isinstance(obj, type) and issubclass(obj, BaseModel):
@@ -738,6 +746,60 @@ try:
     ls_mod.G2PCatalogueListService._create_draft = _patched_create_draft
     ls_mod.G2PCatalogueListService._apply_draft_meta = _patched_apply_draft_meta
     print("[standalone] Patched G2PCatalogueListService with independent table_type and catalog certification support", file=sys.stderr)
+
+    # ---- Create-only entries (G2R-814) ----
+    # upsert_draft_values matches an entry sent without a value_id by its code and updates it; CSV
+    # import and API sync rely on that. The New entry dialog sends create_only: true instead, and such
+    # an entry is refused (G2P-CAT-409, the API's own "already used by value" wording) when its code,
+    # or its value_id, is already in the draft: it never updates another entry. The check runs on the
+    # draft's values that upsert_draft_values reads (_values_map) right after it locks the list row
+    # (_get_list(lock=True)), in the same transaction, so two concurrent creates of one code cannot
+    # both pass: the second waits for the lock and then sees the first. value_id keeps its default,
+    # the code (registries read value_id).
+    import contextvars
+    from openg2p_gen2_master_data.services.catalogue_common import CatalogueError as _CatalogueError
+
+    _create_only_entries = contextvars.ContextVar("mds_create_only_entries", default=None)
+    _orig_upsert_draft_values = ls_mod.G2PCatalogueListService.upsert_draft_values
+    _orig_values_map = ls_mod.G2PCatalogueListService._values_map
+
+    def _create_only_conflicts(rows, wanted):
+        """The first (code, taken by value_id) clash of the create-only entries with the draft's rows."""
+        by_code = {r.value_code: r for r in rows.values()}
+        seen = set()
+        for code, value_id in wanted:
+            taken = by_code.get(code) or (rows.get(value_id) if value_id else None)
+            if taken is not None:
+                return code, taken.value_id
+            if code in seen:  # the same new code twice in one request
+                return code, code
+            seen.add(code)
+        return None
+
+    async def _patched_upsert_draft_values(self, list_code, values, *args, **kwargs):
+        wanted = [((v.value_code or "").strip(), v.value_id) for v in (values or []) if getattr(v, "create_only", None)]
+        if not wanted:
+            return await _orig_upsert_draft_values(self, list_code, values, *args, **kwargs)
+        token = _create_only_entries.set(wanted)
+        try:
+            return await _orig_upsert_draft_values(self, list_code, values, *args, **kwargs)
+        finally:
+            _create_only_entries.reset(token)
+
+    async def _patched_values_map(self, session, list_id, version_no):
+        rows = await _orig_values_map(self, session, list_id, version_no)
+        wanted = _create_only_entries.get()
+        if wanted:
+            # Only the upsert's own read, the first after the lock, is checked.
+            _create_only_entries.set(None)
+            clash = _create_only_conflicts(rows, wanted)
+            if clash:
+                raise _CatalogueError("G2P-CAT-409", f"value_code {clash[0]} is already used by value {clash[1]}")
+        return rows
+
+    ls_mod.G2PCatalogueListService.upsert_draft_values = _patched_upsert_draft_values
+    ls_mod.G2PCatalogueListService._values_map = _patched_values_map
+    print("[standalone] Patched upsert_draft_values: create_only entries never update another entry", file=sys.stderr)
 
     # ---- Geolocation unit attributes extension ----
     import openg2p_gen2_master_data.services.g2p_catalogue_geo_service as gs_mod
