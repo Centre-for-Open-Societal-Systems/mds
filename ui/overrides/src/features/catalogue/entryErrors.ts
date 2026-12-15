@@ -150,7 +150,7 @@ function explainSchemaMessage(schema: Schema, field: string, msg: string): strin
     if ((m = msg.match(/is not of type '(\w+)'/))) return `must be ${TYPE_WORDS[m[1]] ?? m[1]}`;
     if ((m = msg.match(/is less than (?:or equal to )?the minimum of (.+)$/))) return `must be at least ${m[1]}`;
     if ((m = msg.match(/is greater than (?:or equal to )?the maximum of (.+)$/))) return `must be at most ${m[1]}`;
-    if ((m = msg.match(/is not one of \[(.*)\]$/s))) return `must be one of: ${m[1].replace(/'/g, "")}`;
+    if ((m = msg.match(/is not one of \[([\s\S]*)\]$/))) return `must be one of: ${m[1].replace(/'/g, "")}`;
     if (/is too long$/.test(msg)) {
         return typeof prop.maxLength === "number" ? `must be at most ${prop.maxLength} characters` : "is too long";
     }
@@ -170,12 +170,12 @@ export function explainSaveError(raw: string, schema: Schema): FieldProblem[] {
     let m: RegExpMatchArray | null;
 
     // value 'X': attributes invalid at <path>: <jsonschema message>
-    if ((m = text.match(/^value '[^']*': attributes invalid at (.+?): (.*)$/s))) {
+    if ((m = text.match(/^value '[^']*': attributes invalid at ([\s\S]+?): ([\s\S]*)$/))) {
         const [, where, msg] = m;
         if (where === "(root)") {
             const req = msg.match(/^'([^']+)' is a required property$/);
             if (req) return [{ field: req[1], label: fieldLabel(schema, req[1]), message: "is required" }];
-            const extra = msg.match(/^Additional properties are not allowed \((.+) (?:was|were) unexpected\)$/s);
+            const extra = msg.match(/^Additional properties are not allowed \(([\s\S]+) (?:was|were) unexpected\)$/);
             if (extra) {
                 const names = Array.from(extra[1].matchAll(/'([^']+)'/g), (x) => x[1]);
                 return names.map((n) => ({
@@ -192,7 +192,7 @@ export function explainSaveError(raw: string, schema: Schema): FieldProblem[] {
     }
 
     // value 'X': ['A', 'B'] are not values of list CROP_CATEGORY (version 3, in effect now)[; hint]
-    if ((m = text.match(/^value '[^']*': (\[.*?\]) are not values of list (\S+) \(([^)]*)\)(.*)$/s))) {
+    if ((m = text.match(/^value '[^']*': (\[[\s\S]*?\]) are not values of list (\S+) \(([^)]*)\)([\s\S]*)$/))) {
         const [, codes, list, , hint] = m;
         const fields = Object.entries(props(schema)).filter(([, p]) => listRef(p) === list).map(([n]) => n);
         const message = `${codes.replace(/'/g, "")} ${codes.includes(",") ? "are" : "is"} not in the published ${list} list${
@@ -203,7 +203,7 @@ export function explainSaveError(raw: string, schema: Schema): FieldProblem[] {
     }
 
     // value 'X': referenced list R has no published version in effect ... / does not exist
-    if ((m = text.match(/^value '[^']*': referenced list (\S+) (.*)$/s))) {
+    if ((m = text.match(/^value '[^']*': referenced list (\S+) ([\s\S]*)$/))) {
         const [, list, rest] = m;
         const fields = Object.entries(props(schema)).filter(([, p]) => listRef(p) === list).map(([n]) => n);
         const message = `refers to the ${list} list, which ${rest}`;
