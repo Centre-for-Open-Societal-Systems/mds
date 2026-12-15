@@ -141,6 +141,7 @@
   "value_display": "Label",
   "value_code_placeholder": "e.g. male",
   "value_code_required": "A code is required",
+  "value_display_required": "A label is required",
   "sort_order": "Sort Order",
   "search_attribute_values": "Search entries...",
   "confirm_remove_attribute_value": "Remove entry",

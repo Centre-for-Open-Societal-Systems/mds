@@ -178,6 +178,8 @@ export interface DraftValueInput {
     attributes?: Record<string, unknown> | null;
     value_id?: string;
     status?: "ACTIVE" | "RETIRED";
+    /** Add only (API hook, G2R-814): refused with G2P-CAT-409 if the code is already in the draft. */
+    create_only?: boolean;
 }
 
 export interface UpsertDraftValuesResponse {

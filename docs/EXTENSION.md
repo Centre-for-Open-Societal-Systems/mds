@@ -143,6 +143,7 @@ line per patch. Check the API log after every image upgrade:
 ```
 [standalone] Patched validate_value_attributes to clean optional null values
 [standalone] Patched G2PCatalogueListService with independent table_type support
+[standalone] Patched upsert_draft_values: create_only entries never update another entry
 [standalone] Patched G2PCatalogueGeoService with attributes support
 ```
 
@@ -155,8 +156,9 @@ The API still runs.
 | Auth (only `MDS_STANDALONE_AUTH=true`) | `MDS_AUTH_MODE=standalone`: fixed admin principal with every permission; approve and reject run as `standalone-checker` so maker-checker works with one login; optional password via `MDS_LOGIN_PASSWORD`. `MDS_AUTH_MODE=keycloak`: verifies the Keycloak JWT and maps client roles to permissions (`MDS_ROLE_PERMISSIONS`). On the Helm servers this flag is off and the normal OpenG2P IAM is used |
 | Validation | Before the JSON-schema check, drops `mds_id` and `certification_status` when the schema does not declare them, drops `null` for optional fields, and compares `certification_status` with the enum without letter case (`Certified` passes a `CERTIFIED` schema). Stored attributes are unchanged |
 | Database | Adds `g2p_attributes.table_type`, `g2p_geo_version_units.attributes` and `g2p_geo_level_values.attributes` (at migration and on first use) and installs its own trigger `trg_g2p_coss_geo_level_value_attributes` so published geo versions carry `attributes`. **No core function or statement is replaced**: the extension only appends its statements (tested by `test_no_core_statement_is_changed_or_replaced`) |
-| Schemas | `table_type` on `ListSummary`, `CreateListPayload`, `UpdateListPayload`; `attributes` on `GeoUnit`, `DraftUnitInput` |
+| Schemas | `table_type` on `ListSummary`, `CreateListPayload`, `UpdateListPayload`; `attributes` on `GeoUnit`, `DraftUnitInput`; `create_only` on `DraftValueInput` |
 | List service | `get_lists`, `_summary`: fill `table_type`. `create_list`: store it. `update_list`: store it only when sent; a type-only change is written directly and logged as `list.updated`. `get_list`: plain passthrough |
+| New entries (G2R-814) | `upsert_draft_values` matches an entry sent without a `value_id` by its code and updates it (CSV import and API sync rely on that). An entry sent with `create_only: true` (the New entry dialog) is refused with `G2P-CAT-409` ("value_code X is already used by value Y") when its code or id is already in the draft, instead of updating that entry. The check runs on the draft read right after the list row is locked, in the same transaction, so of two concurrent creates of one code the second is refused. `value_id` keeps its default, the code. An API without the hook ignores `create_only` and upserts as before |
 | Catalog certification | `_create_draft` (every new draft), `_apply_draft_meta` (schema saves), `create_list` and `update_list` (type set to catalog): a catalog's draft schema gets `certification_status` (`UNCERTIFIED` default) and its existing entries without a status become `CERTIFIED`. Lookups are left alone |
 | Geo service | Unit responses include `attributes`; `upsert_draft_units` saves them; new drafts copy them from the base version |
 

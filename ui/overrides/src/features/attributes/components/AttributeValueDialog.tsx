@@ -5,10 +5,17 @@ import { useLocale, useTranslations } from "next-intl";
 import { ChevronDown, ChevronRight, Lock, Sparkles, Layers } from "lucide-react";
 import Button from "@/components/Button";
 import { toast } from "react-toastify";
-import { errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
+import { CatalogueApiError, errorMessage, useCatalogueApi, useCatalogueQuery } from "@/features/catalogue/api";
 import I18nLabelsEditor from "@/features/catalogue/components/I18nLabelsEditor";
 import TypedAttributeFields from "@/features/catalogue/components/TypedAttributeFields";
-import { ErrorBox, Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
+import { Field, Modal, inputClass, localizedLabel } from "@/features/catalogue/components/ui";
+import {
+    checkEntryAttributes,
+    duplicateCodeMessage,
+    explainSaveError,
+    problemText,
+    type FieldProblem,
+} from "@/features/catalogue/entryErrors";
 import { isCatalogDataset } from "@/features/catalogue/classification";
 import { certificationLabel, certificationOptions, initialCertification } from "@/features/catalogue/certification";
 import type {
@@ -93,7 +100,10 @@ export default function AttributeValueDialog({
         Boolean(value?.display_i18n && Object.keys(value.display_i18n).length > 0)
     );
     const [error, setError] = useState("");
-    const [saveError, setSaveError] = useState<string | null>(null);
+    const [displayError, setDisplayError] = useState("");
+    // What stops the entry from being saved, each naming its field (G2R-810). Code and Label
+    // problems are shown under those fields instead (error / displayError).
+    const [problems, setProblems] = useState<FieldProblem[]>([]);
     const [saving, setSaving] = useState(false);
 
     // Is this entry (same value_id) in the latest published version? Then its code is fixed.
@@ -109,6 +119,7 @@ export default function AttributeValueDialog({
     // Requirement 6: Automated code generation from display name
     const handleDisplayChange = (val: string) => {
         setDisplay(val);
+        if (val.trim()) setDisplayError("");
         if (mode === "add" && !codeUserEdited) {
             const auto = val
                 .trim()
@@ -127,30 +138,47 @@ export default function AttributeValueDialog({
 
     const schemaPropsCount = Object.keys(list.attribute_schema?.properties ?? {}).length;
 
+    // The entry that already has this code, in the open draft or else the published version, inactive
+    // ones included; null when the code is free. G2P-CAT-404 is the API's "not there" (no such code,
+    // no draft, nothing published yet); any other error is passed on.
+    const findValueByCode = async (valueCode: string): Promise<ListValue | null> => {
+        for (const version of ["draft", "latest"] as const) {
+            try {
+                const res = await call<GetListValueResponse>("get_list_value", {
+                    list_code: list.list_id,
+                    value_code: valueCode,
+                    version,
+                });
+                if (res.payload?.value) return res.payload.value;
+            } catch (e) {
+                if (e instanceof CatalogueApiError && e.code === "G2P-CAT-404") continue;
+                throw e;
+            }
+        }
+        return null;
+    };
+
     const handleSubmit = async () => {
+        // Label and Code are both required, as the form marks them: an empty one is an error,
+        // never filled in silently (no made-up "<LIST>_<n>" code, no code copied into the label).
+        const finalDisplay = display.trim();
         let finalCode = code.trim();
-        // If code was not entered, auto-generate from display or fallback
-        if (!finalCode && display.trim()) {
-            finalCode = display
-                .trim()
+        // A new entry's code may be left to the auto-generation from the label.
+        if (!finalCode && mode === "add" && finalDisplay) {
+            finalCode = finalDisplay
                 .toUpperCase()
                 .replace(/[^A-Z0-9]+/g, "_")
                 .replace(/^_+|_+$/g, "");
         }
-        if (!finalCode && mode === "add") {
-            const prefix = (list.list_code || list.list_id || "ENTRY")
-                .toUpperCase()
-                .replace(/[^A-Z0-9]+/g, "_");
-            finalCode = `${prefix}_${(allValues.length + 1).toString().padStart(3, "0")}`;
-        }
+        const displayMissing = mode === "add" && !finalDisplay;
+        setDisplayError(displayMissing ? t("value_display_required") : "");
+        setError(finalCode ? "" : t("value_code_required"));
+        // The catalogue's own fields, checked against its schema before anything is sent.
+        // certification_status is set by its own dropdown; mds_id is assigned by the server.
+        const fieldProblems = checkEntryAttributes(list.attribute_schema, attributes, ["certification_status", "mds_id"]);
+        setProblems(fieldProblems);
+        if (displayMissing || !finalCode || fieldProblems.length) return;
 
-        if (!finalCode) {
-            setError(t("value_code_required"));
-            return;
-        }
-
-        setError("");
-        setSaveError(null);
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
         delete finalAttributes.mds_id;
@@ -161,14 +189,33 @@ export default function AttributeValueDialog({
         }
         const item: DraftValueInput = {
             value_code: finalCode,
-            display: display.trim() || finalCode,
+            display: finalDisplay || finalCode,
             display_i18n: displayI18n,
             sort_order: Number(sortOrder) || 0,
             attributes: Object.keys(finalAttributes).length ? finalAttributes : null,
         };
+        // Editing sends the entry's own id. A new entry sends no id, so the API gives it the code
+        // as its id (registries read value_id), and create_only (G2R-814, review of #35): the API
+        // hook then refuses the save (G2P-CAT-409) if the code is already in the draft, in the same
+        // transaction that locks the list, instead of updating that entry. Two people saving one
+        // new code at once cannot overwrite each other. CSV import does not send it and keeps its
+        // upsert by code.
         if (value) item.value_id = value.value_id;
+        else item.create_only = true;
         if (list.is_hierarchical) item.parent_code = parent || null;
         try {
+            // G2R-814: the API updates the entry that has this code when a new one is sent with it,
+            // so a new entry must never reuse a code. Checked on the loaded entries first, then with
+            // the API (other pages, inactive entries).
+            if (mode === "add") {
+                const existing = allValues.find((v) => v.value_code === finalCode) ?? (await findValueByCode(finalCode));
+                if (existing) {
+                    const message = duplicateCodeMessage(finalCode, existing);
+                    setError(message);
+                    toast.error(message);
+                    return;
+                }
+            }
             await call<UpsertDraftValuesResponse>("upsert_draft_values", {
                 list_code: list.list_id,
                 values: [item],
@@ -177,9 +224,28 @@ export default function AttributeValueDialog({
             onSuccess?.();
             onClose();
         } catch (e) {
-            const message = errorMessage(e);
-            setSaveError(message);
-            toast.error(message);
+            // The API names the field by its key and in schema terms ("attributes invalid at (root):
+            // Additional properties are not allowed ..."); show which field and what to do instead.
+            const explained = explainSaveError(errorMessage(e), list.attribute_schema);
+            const codeProblem = explained.find((p) => p.field === "value_code");
+            const displayProblem = explained.find((p) => p.field === "display");
+            let codeText = codeProblem ? problemText(codeProblem) : "";
+            // Someone else saved this code first (the API refused it): name the entry that has it.
+            if (codeProblem && mode === "add") {
+                const taken = await findValueByCode(finalCode).catch(() => null);
+                if (taken) codeText = duplicateCodeMessage(finalCode, taken);
+            }
+            if (codeProblem) setError(codeText);
+            if (displayProblem) setDisplayError(problemText(displayProblem));
+            const rest = explained.filter((p) => p !== codeProblem && p !== displayProblem);
+            setProblems(rest);
+            toast.error(
+                explained.length > 1
+                    ? `${explained.length} fields need fixing`
+                    : codeProblem
+                      ? codeText
+                      : problemText(explained[0]),
+            );
         } finally {
             setSaving(false);
         }
@@ -217,6 +283,7 @@ export default function AttributeValueDialog({
                             placeholder="Enter entry display name..."
                             autoFocus={mode === "add"}
                         />
+                        {displayError && <p className="text-[14px] text-red-500 mt-1">{displayError}</p>}
                     </Field>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -348,7 +415,21 @@ export default function AttributeValueDialog({
                     ) : null}
                 </div>
 
-                <ErrorBox message={saveError} />
+                {problems.length > 0 ? (
+                    <div className="rounded border border-red-200 bg-red-50 px-4 py-2 text-[14px] text-red-700" role="alert">
+                        {problems.length > 1 || problems[0].label ? (
+                            <p className="font-semibold">Please fix before saving:</p>
+                        ) : null}
+                        <ul className={problems.length > 1 || problems[0].label ? "mt-1 list-disc pl-5 space-y-0.5" : ""}>
+                            {problems.map((p, i) => (
+                                <li key={`${p.field ?? ""}-${i}`}>
+                                    {p.label ? <b>{p.label}</b> : null}
+                                    {p.label ? ` ${p.message}` : p.message}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                ) : null}
 
                 {/* Footer Buttons */}
                 <div className="flex gap-4 w-full justify-end pt-3 border-t border-gray-200">

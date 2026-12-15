@@ -80,14 +80,16 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
     const list = listQuery.data?.list;
 
     // Keep ?type=catalog|lookup in the address so the sidebar highlights All Catalogs or
-    // All Lookups by the list's own Table Type (Group plays no part).
+    // All Lookups by the list's own Table Type (Group plays no part). The state must be null, not
+    // window.history.state: Next.js only syncs useSearchParams (which the sidebar reads) for a
+    // state without its own __NA marker, so passing its state back changed the address bar only.
     const listType = list ? (isCatalogDataset(list) ? "catalog" : "lookup") : null;
     useEffect(() => {
         if (!listType || typeof window === "undefined") return;
         const url = new URL(window.location.href);
         if (url.searchParams.get("type") === listType) return;
         url.searchParams.set("type", listType);
-        window.history.replaceState(window.history.state, "", url.toString());
+        window.history.replaceState(null, "", url.toString());
     }, [listType]);
     const shown = listQuery.data?.version ?? null;
 

@@ -106,7 +106,10 @@ export default function AttributeListExplorer() {
         setConfirmDelete(null);
     };
 
-    const openDetail = (item: ListSummary) => router.push(`/datasets/${encodeURIComponent(item.list_id)}`);
+    // The type goes in the link so the sidebar highlights the right menu at once.
+    const detailHref = (item: ListSummary) =>
+        `/datasets/${encodeURIComponent(item.list_id)}?type=${isCatalogItem(item) ? "catalog" : "lookup"}`;
+    const openDetail = (item: ListSummary) => router.push(detailHref(item));
 
     return (
         <div>
@@ -323,7 +326,7 @@ export default function AttributeListExplorer() {
                     onSuccess={(result) => {
                         refresh();
                         if (dialog.mode === "add") {
-                            router.push(`/datasets/${encodeURIComponent(result.list.list_id)}`);
+                            router.push(detailHref(result.list));
                         }
                     }}
                 />
