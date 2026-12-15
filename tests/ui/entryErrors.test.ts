@@ -79,6 +79,11 @@ test("Code and Label errors go to the dialog's own fields", () => {
     });
 });
 
+test("API messages that span several lines are still understood", () => {
+    const [p] = explainSaveError("value 'X': attributes invalid at seed_class: 'X' is not one of ['BASIC',\n 'CERTIFIED'] (G2P-CAT-400)", SEED);
+    assert.equal(problemText(p), "Seed class must be one of: BASIC,\n CERTIFIED");
+});
+
 test("anything else is kept, without the error code", () => {
     assert.deepEqual(explainSaveError("list CROP has no open draft (G2P-CAT-404)", SEED), [
         { field: null, label: "", message: "list CROP has no open draft" },
