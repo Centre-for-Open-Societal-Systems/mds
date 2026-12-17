@@ -187,6 +187,7 @@
   "cat_rejected_by_at": "Rejected by {by} on {at}",
   "cat_based_on": "based on v{no}",
   "cat_open_draft": "Edit catalogue",
+  "cat_open_draft_lookup": "Edit lookup",
   "cat_rework_rejected": "Rework as new draft",
   "cat_view_draft": "Go to draft",
   "cat_open_draft_hint": "Version {no} is published and cannot be changed. To change the data, start a new version: an editable copy of version {no}, published once another person approves it.",
