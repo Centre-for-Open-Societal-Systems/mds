@@ -263,10 +263,27 @@ def test_migration_adds_extension_columns_and_geo_attributes_trigger(hook):
 
     alters = "\n".join(cat_sql.legacy_alter_statements())
     assert "g2p_attributes ADD COLUMN IF NOT EXISTS table_type" in alters
-    assert "g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes" in alters
     assert "g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes" in alters
     statements = cat_sql.catalogue_statements()
+    assert any("g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes" in s for s in statements)
     assert any("CREATE TRIGGER trg_g2p_coss_geo_level_value_attributes" in s for s in statements)
+
+
+@needs_upstream
+def test_legacy_alters_only_touch_tables_created_before_them(hook):
+    # migrate_catalogue() runs legacy_alter_statements() after creating the legacy tables and
+    # before the catalogue tables; altering a catalogue table there breaks a fresh database.
+    import re
+    import openg2p_gen2_master_data.catalogue_sql as cat_sql
+    from openg2p_gen2_master_data.models.g2p_attribute import G2PAttribute
+    from openg2p_gen2_master_data.models.g2p_geo import G2PGeoLevelValue
+
+    created_before = {G2PAttribute.__tablename__, G2PGeoLevelValue.__tablename__}
+    for stmt in hook._EXT_LEGACY_ALTER_SQL:
+        table = re.match(r"ALTER TABLE (\w+)", stmt).group(1)
+        assert table in created_before, stmt
+    assert all(s in cat_sql.legacy_alter_statements() for s in hook._EXT_LEGACY_ALTER_SQL)
+    assert not any("g2p_geo_version_units" in s for s in cat_sql.legacy_alter_statements())
 
 
 @needs_upstream
@@ -276,7 +293,7 @@ def test_no_core_statement_is_changed_or_replaced(hook):
     patched = list(__import__("openg2p_gen2_master_data.catalogue_sql", fromlist=["x"]).catalogue_statements())
     assert patched[: len(statements)] == statements
     added = patched[len(statements):]
-    assert added == [*hook._EXT_GEO_ATTR_TRIGGER_SQL, *hook._EXT_LIST_VALUE_TRIGGER_SQL]
+    assert added == [*hook._EXT_CATALOGUE_ALTER_SQL, *hook._EXT_GEO_ATTR_TRIGGER_SQL, *hook._EXT_LIST_VALUE_TRIGGER_SQL]
     for extra in added:
         assert "g2p_catalogue_" not in extra.split("RETURNS")[0], "no core function name is (re)defined"
 

@@ -514,10 +514,7 @@ async def _ensure_extension_ddl(session_maker=None) -> None:
         eng = dbengine.get()
         if eng is not None:
             async with eng.begin() as conn:
-                await conn.execute(text("ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)"))
-                await conn.execute(text("ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb"))
-                await conn.execute(text("ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb"))
-                for stmt in _EXT_GEO_ATTR_TRIGGER_SQL + _EXT_LIST_VALUE_TRIGGER_SQL:
+                for stmt in _EXT_LEGACY_ALTER_SQL + _EXT_CATALOGUE_ALTER_SQL + _EXT_GEO_ATTR_TRIGGER_SQL + _EXT_LIST_VALUE_TRIGGER_SQL:
                     await conn.execute(text(stmt))
             _EXT_DDL_DONE = True
     except Exception as exc:
@@ -526,6 +523,20 @@ async def _ensure_extension_ddl(session_maker=None) -> None:
 
 # Patch catalogue_sql so migrate_database always adds the extension columns and the geo attributes trigger
 # (appended after the core statements; no core statement is changed)
+#
+# The upstream migration runs legacy_alter_statements() right after creating the legacy tables
+# (g2p_attributes, g2p_geo_level_values, ...) and BEFORE it creates the catalogue tables, so an
+# ALTER of a catalogue table there fails on an empty database ("relation g2p_geo_version_units
+# does not exist") and the migration can never finish. Each column is therefore added in the step
+# that runs after its table exists: legacy tables with the legacy ALTERs, catalogue tables at the
+# start of our catalogue statements (they run after every table is created).
+_EXT_LEGACY_ALTER_SQL = [
+    "ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)",
+    "ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb",
+]
+_EXT_CATALOGUE_ALTER_SQL = [
+    "ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb",
+]
 try:
     import openg2p_gen2_master_data.catalogue_sql as cat_sql
     _orig_legacy_alter = cat_sql.legacy_alter_statements
@@ -533,15 +544,12 @@ try:
 
     def _patched_legacy_alter():
         stmts = list(_orig_legacy_alter())
-        stmts.extend([
-            "ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)",
-            "ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb",
-            "ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb",
-        ])
+        stmts.extend(_EXT_LEGACY_ALTER_SQL)
         return stmts
 
     def _patched_catalogue_stmts():
         stmts = list(_orig_catalogue_stmts())
+        stmts.extend(_EXT_CATALOGUE_ALTER_SQL)
         stmts.extend(_EXT_GEO_ATTR_TRIGGER_SQL)
         stmts.extend(_EXT_LIST_VALUE_TRIGGER_SQL)
         return stmts
