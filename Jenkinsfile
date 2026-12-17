@@ -10,16 +10,18 @@
 //   1. lints the Python/JS files and docker-compose.yml
 //   2. builds and PUSHES to Amazon ECR (<registry>/mds/<name>:<env>-<commit>-b<build>):
 //        master-data-ui       upstream UI source at UPSTREAM_UI_REF + this repo's ui/overrides (docker/ui.Dockerfile)
-//        master-data-api      official API image, re-published unchanged (docker/mirror.Dockerfile)
+//        master-data-api      official API image plus the COSS hook sitecustomize.py (docker/api.Dockerfile)
 //        master-data-db-seed  official seed image, re-published unchanged
 //      The same images are also pushed with the OAN naming that oan-helm pins
 //      (<registry>/openg2p/mds/<name>:<first 12 characters of the commit>, used with @sha256:<digest>);
 //      the references with digests are archived as oan-images.txt.
 //   3. refreshes the "ecr-pull" secret on the cluster so it can PULL from ECR
 //      (ci/ecr-pull-secret.sh; ECR tokens last 12h, so a timer refreshes it every 6h too)
-//   4. backs up and runs the Ansible playbooks on
-//      the server with the ECR image references: 03-deploy-mds.yml -> verify.yml,
-//      then an HTTPS smoke test
+//   4. replaces the environment's Ansible tree on the server with deploy/ansible/ from this
+//      commit (ci/sync-ansible.sh: drift report, backup, then a symlink swap; each environment
+//      has its own tree ~/MDS-service/ansible-<env>, so develop never changes what staging runs)
+//   5. backs up and runs the Ansible playbooks from that tree with the ECR image references:
+//      03-deploy-mds.yml -> verify.yml, then an HTTPS smoke test
 //
 // docker_proxy.py / docker_proxy.js are local-only (compose) and are not shipped.
 //
@@ -117,11 +119,18 @@ def resolveRegistry() {
     }
 }
 
-// Runs a bash script on the server inside the Ansible venv, from ~/MDS-service/ansible.
+// Runs a bash script on the server inside the Ansible venv, from the environment's own tree
+// ~/MDS-service/ansible-<env> (made by the Sync Ansible stage). Until the first deploy creates
+// it, the old shared tree ~/MDS-service/ansible is used.
 def onServer(String script) {
     writeFile file: '.remote.sh', text: """set -euo pipefail
 source ~/.venvs/ansible/bin/activate
-cd ~/MDS-service/ansible
+T=~/MDS-service/ansible-${targetEnv()}
+if [ ! -d "\$T" ]; then
+  echo "\$T does not exist yet (the first deploy creates it): using ~/MDS-service/ansible"
+  T=~/MDS-service/ansible
+fi
+cd "\$T"
 export KUBECONFIG=~/.kube/config PATH=\$PATH:/var/lib/rancher/rke2/bin
 V="--vault-password-file \$HOME/.mds_vault_pass"
 ${script}
@@ -187,7 +196,7 @@ pipeline {
     parameters {
         choice(name: 'ACTION', choices: ['deploy', 'verify', 'backup', 'rollback'],
                description: '''Only on the develop / staging branches (a push always runs "deploy").
-deploy   = lint, build + push images to ECR, backup, deploy from ECR, verify, smoke test
+deploy   = lint, build + push images to ECR, sync deploy/ansible/, backup, deploy from ECR, verify, smoke test
 verify   = verify.yml + smoke test
 backup   = backup.yml (in-cluster job + pg_dump kept on the server, newest 5)
 rollback = kubectl rollout undo of mds-api and mds-ui''')
@@ -203,6 +212,8 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                description: 'deploy: seed (country-pack loader) image to re-publish in ECR. To seed (SEED_AFTER_DEPLOY) it must be the COSS image with the ETH-OAN pack: <registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build> (dist/image.json of the openg2p-data develop build)')
         booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
                      description: 'deploy: run backup.yml first')
+        booleanParam(name: 'SYNC_ANSIBLE', defaultValue: true,
+                     description: 'deploy: replace the server tree ~/MDS-service/ansible-<env> with deploy/ansible/ of this commit (server-only files are kept; the old tree is backed up)')
         booleanParam(name: 'SEED_AFTER_DEPLOY', defaultValue: false,
                      description: 'deploy: run 04-seed-catalogs (COSS ETH-OAN pack from UPSTREAM_SEED; unchanged lists are skipped, changed ones become DRAFTs)')
     }
@@ -240,7 +251,9 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                 sh '''
                     set -e
                     python3 -m py_compile *.py && echo "python: OK"
-                    bash -n ci/ecr-pull-secret.sh && echo "ci script: OK"
+                    bash -n ci/ecr-pull-secret.sh && bash -n ci/sync-ansible.sh && echo "ci scripts: OK"
+                    # The API image carries the root hook; the server copy must be the same file.
+                    cmp sitecustomize.py deploy/ansible/files/mds-hooks/sitecustomize.py && echo "hook copies: OK"
                     if command -v node >/dev/null 2>&1; then
                       for f in *.js; do node --check "$f"; done && echo "node: OK"
                     else
@@ -308,7 +321,7 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                               echo "$oan:$OAN_TAG@$digest" | tee -a oan-images.txt
                               docker rmi "$ref:$IMAGE_TAG" "$ref:$TARGET-latest" "$oan:$OAN_TAG" >/dev/null || true
                             }
-                            build master-data-api     docker/mirror.Dockerfile "$UPSTREAM_API"
+                            build master-data-api     docker/api.Dockerfile    "$UPSTREAM_API"
                             build master-data-ui      docker/ui.Dockerfile     "$UPSTREAM_UI"
                             build master-data-db-seed docker/mirror.Dockerfile "$UPSTREAM_SEED"
 
@@ -325,6 +338,34 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
             when { expression { mode() in ['deploy', 'rollback', 'refresh'] } }
             steps {
                 refreshPullSecret(targetEnv())
+            }
+        }
+
+        // The playbooks, templates and hooks run from the server's copy of deploy/ansible/, so
+        // this comes before Backup (backup.yml runs from it too) and Deploy.
+        // ci/sync-ansible.sh prints what changes, backs up the current tree to
+        // ~/MDS-service-backups, carries the server-only files over (vault.yml files,
+        // inventory/hosts.ini, .vault_pass, artifacts/, collections/) and swaps the new tree in.
+        stage('Sync Ansible') {
+            when { expression { mode() == 'deploy' && params.SYNC_ANSIBLE != false } }
+            steps {
+                withSsh {
+                    withEnv(["TARGET=${targetEnv()}"]) {
+                        sh '''
+                            tr -d '\\r' < ci/sync-ansible.sh \
+                              | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" 'cat > ~/.mds-sync-ansible.sh && chmod 700 ~/.mds-sync-ansible.sh'
+                            tar -C deploy -czf - \
+                                --exclude='ansible/environments/*/vault.yml' \
+                                --exclude='ansible/inventory/group_vars/all/vault.yml' \
+                                --exclude='ansible/inventory/hosts.ini' \
+                                --exclude='ansible/.vault_pass' \
+                                --exclude='ansible/artifacts' \
+                                --exclude='ansible/collections' \
+                                ansible \
+                              | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" "bash ~/.mds-sync-ansible.sh $TARGET"
+                        '''
+                    }
+                }
             }
         }
 

@@ -13,7 +13,7 @@ The extension sits on top of them in two layers; all reference data comes from t
 | Part | Where | How it is applied | What it adds |
 |---|---|---|---|
 | **UI overlay** | `ui/overrides/` | `docker/ui.Dockerfile` copies these files over the upstream UI source before `npm run build` | Catalogs vs lookups, certification column, CSV import, row and geo detail drawers, geo unit attributes in the dialogs, Integrations page |
-| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Mounted at `/opt/mds-hooks` with `PYTHONPATH=/opt/mds-hooks`. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
+| **API hook** | `sitecustomize.py` (same file at `deploy/ansible/files/mds-hooks/sitecustomize.py`) | Built into the OAN API image (`docker/api.Dockerfile`: the official image plus this file at `/opt/mds-hooks`, `PYTHONPATH=/opt/mds-hooks`), which oan-helm pins; the MDS-dev-staging server also mounts the same file from a ConfigMap. Python imports it automatically at start-up | `table_type` on lists, the `mds_id` and certification triggers, `attributes` on geo units, lenient validation for extension fields, auth replacement (only with `MDS_STANDALONE_AUTH=true`) |
 | **Pack data** (not in this repo) | openg2p-data `packs/ETH-OAN`, built from `scripts/packs/eth_oan_additions/` | The official loader (seed job) loads it; changed lists become drafts | Gen1 values (Gen2 codes kept), extended list schemas, Ethio-Seed / MoA fields, `INPUT_CATALOG`, `certification_status` |
 
 Every part degrades safely: the new UI against an API without the hook shows lists by their
@@ -143,6 +143,7 @@ line per patch. Check the API log after every image upgrade:
 ```
 [standalone] Patched validate_value_attributes to clean optional null values
 [standalone] Patched G2PCatalogueListService with independent table_type support
+[standalone] Patched upsert_draft_values: create_only entries never update another entry
 [standalone] Patched G2PCatalogueGeoService with attributes support
 ```
 
@@ -155,8 +156,9 @@ The API still runs.
 | Auth (only `MDS_STANDALONE_AUTH=true`) | `MDS_AUTH_MODE=standalone`: fixed admin principal with every permission; approve and reject run as `standalone-checker` so maker-checker works with one login; optional password via `MDS_LOGIN_PASSWORD`. `MDS_AUTH_MODE=keycloak`: verifies the Keycloak JWT and maps client roles to permissions (`MDS_ROLE_PERMISSIONS`). On the Helm servers this flag is off and the normal OpenG2P IAM is used |
 | Validation | Before the JSON-schema check, drops `mds_id` and `certification_status` when the schema does not declare them, drops `null` for optional fields, and compares `certification_status` with the enum without letter case (`Certified` passes a `CERTIFIED` schema). Stored attributes are unchanged |
 | Database | Adds `g2p_attributes.table_type`, `g2p_geo_version_units.attributes` and `g2p_geo_level_values.attributes` (at migration and on first use) and installs its own trigger `trg_g2p_coss_geo_level_value_attributes` so published geo versions carry `attributes`. **No core function or statement is replaced**: the extension only appends its statements (tested by `test_no_core_statement_is_changed_or_replaced`) |
-| Schemas | `table_type` on `ListSummary`, `CreateListPayload`, `UpdateListPayload`; `attributes` on `GeoUnit`, `DraftUnitInput` |
+| Schemas | `table_type` on `ListSummary`, `CreateListPayload`, `UpdateListPayload`; `attributes` on `GeoUnit`, `DraftUnitInput`; `create_only` on `DraftValueInput` |
 | List service | `get_lists`, `_summary`: fill `table_type`. `create_list`: store it. `update_list`: store it only when sent; a type-only change is written directly and logged as `list.updated`. `get_list`: plain passthrough |
+| New entries (G2R-814) | `upsert_draft_values` matches an entry sent without a `value_id` by its code and updates it (CSV import and API sync rely on that). An entry sent with `create_only: true` (the New entry dialog) is refused with `G2P-CAT-409` ("value_code X is already used by value Y") when its code or id is already in the draft, instead of updating that entry. The check runs on the draft read right after the list row is locked, in the same transaction, so of two concurrent creates of one code the second is refused. `value_id` keeps its default, the code. An API without the hook ignores `create_only` and upserts as before |
 | Catalog certification | `_create_draft` (every new draft), `_apply_draft_meta` (schema saves), `create_list` and `update_list` (type set to catalog): a catalog's draft schema gets `certification_status` (`UNCERTIFIED` default) and its existing entries without a status become `CERTIFIED`. Lookups are left alone |
 | Geo service | Unit responses include `attributes`; `upsert_draft_units` saves them; new drafts copy them from the base version |
 
@@ -173,6 +175,9 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 - `mds_id`: a readable ID assigned by a database trigger, never typed in. The prefix depends on the
   list: `CR-` crops, `CC-` crop categories, `SE-` seed varieties, `ST-` seed types, `EZ-` zones,
   `LB-` / `LN-` / `LS-` / `LT-` livestock, and `IN-` inputs.
+  The next number comes from `g2p_list_code_counters`; at every API start the hook raises each
+  counter to the highest number already issued in its list, so ids loaded by a pack or SQL are never
+  handed out again.
 - `certification_status`: on catalogs only.
 - Enrichment fields (`es_code`, `scientific_name`, `release_year`, `research_centre` and others)
   are declared in each list's schema.
