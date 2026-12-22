@@ -76,8 +76,8 @@ export default function Layout({ children }: { children: ReactNode }) {
           className="px-6 pb-7 flex flex-col items-start border-b border-[rgba(255,255,255,0.08)] mb-5"
         >
           <img
-            src="/openg2p-logo-horizontal.svg"
-            alt="OpenG2P"
+            src="/oan-logo.png"
+            alt="OpenAgriNet"
             className="w-41.75 h-auto block"
           />
           <span className="text-[20px] font-medium text-white mt-6 leading-[1.2]">{t("master_data")}</span>

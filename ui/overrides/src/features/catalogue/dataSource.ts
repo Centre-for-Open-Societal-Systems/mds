@@ -17,7 +17,7 @@ export function deriveDataSource(
 
     if (!version) {
         if (ownerLower.includes("ethioseed")) return "Ethioseed";
-        return options.isGeo ? "OpenG2P Country Pack" : "System Seed";
+        return options.isGeo ? "OAN Country Pack" : "System Seed";
     }
 
     const note = (version.change_note || "").toLowerCase();
@@ -34,7 +34,7 @@ export function deriveDataSource(
         return actor ? `External API Sync (${actor})` : "External API Sync";
     }
     if (version.version_no === 1 && !actor) {
-        if (options.isGeo) return "OpenG2P Country Pack (CSA)";
+        if (options.isGeo) return "OAN Country Pack (CSA)";
         if (ownerLower.includes("ethioseed")) return "Ethioseed (Initial Seed)";
         return "Initial Seed / System Import";
     }
