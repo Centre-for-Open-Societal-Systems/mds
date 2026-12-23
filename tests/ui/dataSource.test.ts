@@ -7,7 +7,7 @@ const v = (over: Record<string, unknown>) => ({ version_no: 2, change_note: null
 
 test("no version: owner org or seed default", () => {
     assert.equal(deriveDataSource(null), "System Seed");
-    assert.equal(deriveDataSource(null, { isGeo: true }), "OpenG2P Country Pack");
+    assert.equal(deriveDataSource(null, { isGeo: true }), "OAN Country Pack");
     assert.equal(deriveDataSource(undefined, { ownerOrg: "EthioSeed" }), "Ethioseed");
 });
 
@@ -24,7 +24,7 @@ test("CSV import and API sync notes", () => {
 
 test("version 1 without an actor is the initial seed", () => {
     assert.equal(deriveDataSource(v({ version_no: 1 })), "Initial Seed / System Import");
-    assert.equal(deriveDataSource(v({ version_no: 1 }), { isGeo: true }), "OpenG2P Country Pack (CSA)");
+    assert.equal(deriveDataSource(v({ version_no: 1 }), { isGeo: true }), "OAN Country Pack (CSA)");
 });
 
 test("anything else with an actor is a manual UI entry", () => {
