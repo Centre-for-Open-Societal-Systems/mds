@@ -39,9 +39,9 @@
 
 // No "def": script bindings, so they are visible inside the declarative stages.
 BRANCH_ENV = [develop: 'develop', staging: 'staging']
-// Upstream OpenG2P/master-data-service commit of 0.0.0-develop.130 (the UI overrides are built on it).
+// Upstream OpenG2P/master-data-service commit of release 1.2.0 (the UI overrides are built on it).
 // Also the fallback when params.UPSTREAM_UI_REF is null: the first build after a parameter is added.
-UPSTREAM_UI_REF_DEFAULT = '8ca7f136f38ed17f124ed77d2b697c36c72d11a0'
+UPSTREAM_UI_REF_DEFAULT = '139fd47bd14d0901edbde9f9d37bda4d5f4acbfe'
 
 def upstreamUiRef() {
     return params.UPSTREAM_UI_REF ?: UPSTREAM_UI_REF_DEFAULT
@@ -200,15 +200,15 @@ deploy   = lint, build + push images to ECR, sync deploy/ansible/, backup, deplo
 verify   = verify.yml + smoke test
 backup   = backup.yml (in-cluster job + pg_dump kept on the server, newest 5)
 rollback = kubectl rollout undo of mds-api and mds-ui''')
-        // Upstream OpenG2P master-data-service 0.0.0-develop.130. Move these together: the UI overrides
+        // Upstream OpenG2P master-data-service 1.2.0. Move these together: the UI overrides
         // are built on UPSTREAM_UI_REF and call the API of the same version.
-        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:0.0.0-develop.130', trim: true,
+        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44', trim: true,
                description: 'deploy: official API image to re-publish in ECR')
-        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:0.0.0-develop.130', trim: true,
+        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d', trim: true,
                description: 'deploy: official UI image of the same version (recorded as the base name only)')
-        string(name: 'UPSTREAM_UI_REF', defaultValue: '8ca7f136f38ed17f124ed77d2b697c36c72d11a0', trim: true,
-               description: 'deploy: OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (develop.130)')
-        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:0.0.0-develop.130', trim: true,
+        string(name: 'UPSTREAM_UI_REF', defaultValue: '139fd47bd14d0901edbde9f9d37bda4d5f4acbfe', trim: true,
+               description: 'deploy: OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (1.2.0)')
+        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:1.2.0@sha256:c1e34da6ad06ad4e0437c3cbff14a7ff869d4e0069b0601090431dc666d8bfb4', trim: true,
                description: 'deploy: seed (country-pack loader) image to re-publish in ECR. To seed (SEED_AFTER_DEPLOY) it must be the COSS image with the ETH-OAN pack: <registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build> (dist/image.json of the openg2p-data develop build)')
         booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
                      description: 'deploy: run backup.yml first')

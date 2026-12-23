@@ -19,9 +19,6 @@ HOOK = REPO / "sitecustomize.py"
 os.environ["MDS_STANDALONE_AUTH"] = "true"
 os.environ.pop("MDS_AUTH_MODE", None)
 os.environ.pop("MDS_LOGIN_PASSWORD", None)
-os.environ["MASTER_DATA_API_DB_TEST_PROPAGATE"] = "from-master-data"
-os.environ["MASTER_DATA_API_DB_TEST_KEEP"] = "from-master-data"
-os.environ["COMMON_DB_TEST_KEEP"] = "already-set"
 
 _spec = importlib.util.spec_from_file_location("mds_sitecustomize_under_test", HOOK)
 hook_module = importlib.util.module_from_spec(_spec)

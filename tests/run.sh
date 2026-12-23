@@ -7,7 +7,7 @@
 #   tests/run.sh       all four
 set -euo pipefail
 cd "$(dirname "$0")/.."
-API_IMAGE="${API_IMAGE:-openg2p/master-data-api:develop}"
+API_IMAGE="${API_IMAGE:-openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44}"
 
 ui() {
   echo "### UI tests (node:22)"

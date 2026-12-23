@@ -34,12 +34,6 @@ import os
 import sys
 from typing import Any, Dict, Optional
 
-# Propagate MASTER_DATA_API_DB_* to COMMON_DB_* so openg2p_fastapi_common uses the correct DB host
-for k, v in list(os.environ.items()):
-    if k.startswith("MASTER_DATA_API_DB_"):
-        common_k = "COMMON_" + k[len("MASTER_DATA_API_"):]
-        os.environ.setdefault(common_k, v)
-
 # Register the master-data Settings (MASTER_DATA_API_* prefix) before anything
 # below imports iam_core. iam_core modules capture Settings.get_config(strict=False)
 # at import time; without this they build their own COMMON_* instance, so for
@@ -149,11 +143,9 @@ def _install_keycloak():
             email_verified=extra.get("email_verified"),
         )
 
-    async def _permissions(self, role_mnemonics):
-        granted = set()
-        for role in role_mnemonics or []:
-            granted |= role_permissions.get(role, set())
-        return granted
+    async def _permissions(self, clients):
+        # iam-core 1.5 passes ((client_id, roles), ...), already limited to this API's client.
+        return set().union(*(role_permissions.get(r, set()) for _, roles in clients for r in roles))
 
     validate_and_refresh.ValidateAndRefreshTokenMiddleware._authenticate_with_refresh = _authenticate
     validate_and_refresh.build_logged_in_user = _logged_in_user
@@ -203,7 +195,7 @@ def _install_standalone():
             email_verified=True,
         )
 
-    async def _permissions(self, role_mnemonics):
+    async def _permissions(self, clients):
         return set(_ALL_PERMISSIONS)
 
     validate_and_refresh.ValidateAndRefreshTokenMiddleware._authenticate_with_refresh = _authenticate
@@ -287,6 +279,8 @@ _EXT_DDL_DONE = False
 # The core function g2p_catalogue_materialise_geo() is never replaced (the API's migration keeps
 # its own definition). One statement per entry: asyncpg runs them one at a time.
 _EXT_GEO_ATTR_TRIGGER_SQL = [
+    # Here, not with the legacy ALTERs: upstream runs those before it creates the catalogue tables.
+    "ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb",
     """
 CREATE OR REPLACE FUNCTION g2p_coss_geo_level_value_attributes() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -515,7 +509,6 @@ async def _ensure_extension_ddl(session_maker=None) -> None:
         if eng is not None:
             async with eng.begin() as conn:
                 await conn.execute(text("ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)"))
-                await conn.execute(text("ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb"))
                 await conn.execute(text("ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb"))
                 for stmt in _EXT_GEO_ATTR_TRIGGER_SQL + _EXT_LIST_VALUE_TRIGGER_SQL:
                     await conn.execute(text(stmt))
@@ -535,7 +528,6 @@ try:
         stmts = list(_orig_legacy_alter())
         stmts.extend([
             "ALTER TABLE g2p_attributes ADD COLUMN IF NOT EXISTS table_type varchar(20)",
-            "ALTER TABLE g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes jsonb",
             "ALTER TABLE g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes jsonb",
         ])
         return stmts

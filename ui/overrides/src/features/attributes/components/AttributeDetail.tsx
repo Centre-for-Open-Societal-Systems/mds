@@ -26,6 +26,7 @@ import { themeKey, themeLabel } from "@/features/catalogue/theme";
 import { deriveDataSource } from "@/features/catalogue/dataSource";
 import { isCatalogDataset } from "@/features/catalogue/classification";
 import type { GetListResponse, GetListVersionsResponse, JsonSchema, VersionRef } from "@/features/catalogue/types";
+import { LIST_ARTIFACT } from "@/features/approval";
 import { useCatalogueLists } from "../hooks";
 import AttributeDialog from "./AttributeDialog";
 import AttributeValuesView from "./AttributeValuesView";
@@ -272,6 +273,7 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                     editPermission={REFERENCE_DATA_ACTIONS.edit}
                     publishPermission={REFERENCE_DATA_ACTIONS.publish}
                     approvalMode={config?.approval_mode}
+                    aweArtifactType={LIST_ARTIFACT}
                     onChanged={reloadAll}
                 />
             ) : null}
@@ -470,6 +472,7 @@ export default function AttributeDetail({ attributeId }: AttributeDetailProps) {
                                 editPermission={REFERENCE_DATA_ACTIONS.edit}
                                 publishPermission={REFERENCE_DATA_ACTIONS.publish}
                                 approvalMode={config?.approval_mode}
+                                aweArtifactType={LIST_ARTIFACT}
                                 onChanged={reloadAll}
                             />
 
