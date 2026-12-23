@@ -18,6 +18,7 @@ import type {
     GetGeoVersionsResponse,
     VersionRef,
 } from "@/features/catalogue/types";
+import { GEO_ARTIFACT } from "@/features/approval";
 import GeoSettingsDialog from "./GeoSettingsDialog";
 import { deriveDataSource } from "@/features/catalogue/dataSource";
 import GeoBoundaries from "./GeoBoundaries";
@@ -151,6 +152,7 @@ export default function GeoCatalogueView() {
                     editPermission={GEO_ACTIONS.edit}
                     publishPermission={GEO_ACTIONS.publish}
                     approvalMode={config?.approval_mode}
+                    aweArtifactType={GEO_ARTIFACT}
                     onChanged={reloadAll}
                 />
             ) : null}

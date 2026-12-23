@@ -1,7 +1,6 @@
 """Tests for the API hook (sitecustomize.py) that adds the COSS extension to master-data-api."""
 
 import asyncio
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -23,11 +22,6 @@ def test_both_hook_copies_are_identical():
     root = (REPO / "sitecustomize.py").read_bytes()
     deployed = (REPO / "deploy/ansible/files/mds-hooks/sitecustomize.py").read_bytes()
     assert root == deployed
-
-
-def test_db_env_is_copied_to_common_prefix_without_overwriting():
-    assert os.environ["COMMON_DB_TEST_PROPAGATE"] == "from-master-data"
-    assert os.environ["COMMON_DB_TEST_KEEP"] == "already-set"
 
 
 @needs_upstream
@@ -125,6 +119,28 @@ def test_standalone_auth_uses_checker_identity_for_approve_and_reject():
 
     perms = run(resolve_permissions.ResolvePermissionMiddleware._fetch_permissions_for_roles(None, []))
     assert "referenceData:publish" in perms and "geo:publish" in perms
+
+
+@needs_upstream
+def test_keycloak_roles_grant_permissions_through_iam_core(hook, monkeypatch):
+    from iam_core.user_auth.middleware import resolve_permissions, validate_and_refresh
+
+    for owner, name in (
+        (validate_and_refresh.ValidateAndRefreshTokenMiddleware, "_authenticate_with_refresh"),
+        (validate_and_refresh, "build_logged_in_user"),
+        (resolve_permissions.ResolvePermissionMiddleware, "_fetch_permissions_for_roles"),
+    ):
+        monkeypatch.setattr(owner, name, getattr(owner, name))
+    monkeypatch.setenv("MDS_KEYCLOAK_ISSUER", "https://kc.example/realms/mds")
+    monkeypatch.setenv("MDS_KEYCLOAK_JWKS_URL", "https://kc.example/realms/mds/certs")
+    monkeypatch.setenv("MDS_ROLE_PERMISSIONS", '{"EDITOR": ["referenceData:edit"], "PUBLISHER": ["geo:publish"]}')
+    monkeypatch.delenv("MASTER_DATA_API_KEYCLOAK_CLIENT_ID", raising=False)
+    hook._install_keycloak()
+
+    middleware = resolve_permissions.ResolvePermissionMiddleware(None, client_id="master-data")
+    clients = middleware._clients_from_token({"master-data": ["EDITOR", "PUBLISHER", "UNKNOWN"]})
+    assert run(middleware._fetch_permissions_for_roles(clients)) == {"referenceData:edit", "geo:publish"}
+    assert run(middleware._fetch_permissions_for_roles(())) == set()
 
 
 # ---------------------------------------------------------------------------
@@ -263,9 +279,11 @@ def test_migration_adds_extension_columns_and_geo_attributes_trigger(hook):
 
     alters = "\n".join(cat_sql.legacy_alter_statements())
     assert "g2p_attributes ADD COLUMN IF NOT EXISTS table_type" in alters
-    assert "g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes" in alters
+    # Upstream runs these before it creates the catalogue tables: an empty database has no g2p_geo_version_units yet.
+    assert "g2p_geo_version_units" not in alters
     assert "g2p_geo_level_values ADD COLUMN IF NOT EXISTS attributes" in alters
     statements = cat_sql.catalogue_statements()
+    assert any("g2p_geo_version_units ADD COLUMN IF NOT EXISTS attributes" in s for s in statements)
     assert any("CREATE TRIGGER trg_g2p_coss_geo_level_value_attributes" in s for s in statements)
 
 

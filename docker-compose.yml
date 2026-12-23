@@ -61,7 +61,7 @@ services:
     restart: "no"
 
   master-data-api:
-    image: openg2p/master-data-api:develop
+    image: openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44
     container_name: mds-standalone-api
     networks:
       - mds_net
@@ -130,7 +130,7 @@ services:
     restart: unless-stopped
 
   master-data-ui:
-    image: openg2p/master-data-ui:develop
+    image: openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d
     container_name: mds-standalone-ui
     networks:
       - mds_net

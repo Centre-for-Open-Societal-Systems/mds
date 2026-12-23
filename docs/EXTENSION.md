@@ -7,7 +7,8 @@ For local setup see [README.md](../README.md). For deployment see [deploy/RUNBOO
 
 ## 1. The three parts
 
-The official images (`openg2p/master-data-api`, `openg2p/master-data-ui`) are never modified.
+The official images (`openg2p/master-data-api`, `openg2p/master-data-ui`, release **1.2.0**, pinned by digest)
+are never modified.
 The extension sits on top of them in two layers; all reference data comes from the ETH-OAN pack:
 
 | Part | Where | How it is applied | What it adds |
@@ -152,7 +153,7 @@ The API still runs.
 
 | Area | Change |
 |---|---|
-| Settings | Registers master-data `Settings` before `iam_core` is imported. Without it, `iam_core` used Redis on localhost and every logged-in call returned 500 (PR #22). Copies `MASTER_DATA_API_DB_*` env vars to `COMMON_DB_*` |
+| Settings | Registers master-data `Settings` before `iam_core` is imported. Without it, `iam_core` used Redis on localhost and every logged-in call returned 500 (PR #22). The same preload makes the database engine use `MASTER_DATA_API_DB_*` |
 | Auth (only `MDS_STANDALONE_AUTH=true`) | `MDS_AUTH_MODE=standalone`: fixed admin principal with every permission; approve and reject run as `standalone-checker` so maker-checker works with one login; optional password via `MDS_LOGIN_PASSWORD`. `MDS_AUTH_MODE=keycloak`: verifies the Keycloak JWT and maps client roles to permissions (`MDS_ROLE_PERMISSIONS`). On the Helm servers this flag is off and the normal OpenG2P IAM is used |
 | Validation | Before the JSON-schema check, drops `mds_id` and `certification_status` when the schema does not declare them, drops `null` for optional fields, and compares `certification_status` with the enum without letter case (`Certified` passes a `CERTIFIED` schema). Stored attributes are unchanged |
 | Database | Adds `g2p_attributes.table_type`, `g2p_geo_version_units.attributes` and `g2p_geo_level_values.attributes` (at migration and on first use) and installs its own trigger `trg_g2p_coss_geo_level_value_attributes` so published geo versions carry `attributes`. **No core function or statement is replaced**: the extension only appends its statements (tested by `test_no_core_statement_is_changed_or_replaced`) |
@@ -200,7 +201,7 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 | Command | What it covers | Where it runs |
 |---|---|---|
 | `tests/run.sh ui` | `tests/ui/*.test.ts`: catalog/lookup rule, CSV import rules, certification dropdown and badge, Data Source label, Group suggestions | `node:22-alpine` |
-| `tests/run.sh api` | `tests/api/test_sitecustomize.py`: settings preload (PR #22), table_type rules and storage, Group-only edits, `get_list` passthrough, validation, geo attributes, standalone checker identity, both hook copies identical | the official `openg2p/master-data-api` image (override with `API_IMAGE=…`) |
+| `tests/run.sh api` | `tests/api/test_sitecustomize.py`: settings preload (PR #22), Keycloak roles through iam-core 1.5, table_type rules and storage, Group-only edits, `get_list` passthrough, validation, geo attributes, standalone checker identity, both hook copies identical | the official `openg2p/master-data-api` image (override with `API_IMAGE=…`) |
 | `tests/run.sh sql` | `tests/sql/test_hook_triggers.sh`: installs the hook's `mds_id` and certification triggers on a throwaway copy of the local database and checks them (JSON-null save, new value, next version, catalogue vs lookup) | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |
 

@@ -1,16 +1,17 @@
 # Master Data UI with the custom overlay (ui/overrides/) on top:
-# Upstream's own build (master-data-ui), from the pinned branch/commit of
+# Upstream's own build (master-data-ui), from the pinned commit of
 # https://github.com/OpenG2P/master-data-service.git.
 #
 # Build from the mds directory:
 #   docker build -f docker/ui.Dockerfile -t coss-mds-ui:local .
 # Or from the repository root:
 #   docker build -f mds/docker/ui.Dockerfile -t coss-mds-ui:local mds
-FROM node:20-alpine AS base
+FROM node:20.20.2-alpine AS base
 WORKDIR /app
 
 FROM base AS source
-ARG BASE_IMAGE_VERSION=develop
+# Upstream release 1.2.0.
+ARG BASE_IMAGE_VERSION=139fd47bd14d0901edbde9f9d37bda4d5f4acbfe
 RUN apk add --no-cache git \
  && git init -q /src && cd /src \
  && git remote add origin https://github.com/OpenG2P/master-data-service.git \
