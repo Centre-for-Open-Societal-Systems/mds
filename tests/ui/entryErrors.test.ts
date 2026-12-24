@@ -6,6 +6,7 @@ import {
     duplicateCodeMessage,
     explainSaveError,
     fieldLabel,
+    ownFieldProblems,
     problemText,
 } from "../../ui/overrides/src/features/catalogue/entryErrors.ts";
 
@@ -164,4 +165,18 @@ test("the API's code-in-use errors (new or changed code) go under Code", () => {
         assert.equal(p.field, "value_code");
         assert.equal(problemText(p), "Code TEFF is already used by another entry. Use a different code.");
     }
+});
+
+// G2R-812 follow-up: Label and Code are named in the list next to Save, before the schema fields.
+
+test("a new entry with no label and no code lists both, Label first", () => {
+    assert.deepEqual(ownFieldProblems(true, true), [
+        { field: "display", label: "Label", message: "is required" },
+        { field: "value_code", label: "Code", message: "is required" },
+    ]);
+});
+
+test("a filled label and code add nothing to the list", () => {
+    assert.deepEqual(ownFieldProblems(false, false), []);
+    assert.deepEqual(ownFieldProblems(false, true), [{ field: "value_code", label: "Code", message: "is required" }]);
 });
