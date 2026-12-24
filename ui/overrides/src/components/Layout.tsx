@@ -69,7 +69,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="bg-black text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
+      <aside className="bg-[#625641] text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
         <Link
           href="/"
           title={t("home")}
