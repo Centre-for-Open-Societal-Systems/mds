@@ -69,15 +69,15 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="bg-black text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
+      <aside className="bg-[#625641] text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
         <Link
           href="/"
           title={t("home")}
           className="px-6 pb-7 flex flex-col items-start border-b border-[rgba(255,255,255,0.08)] mb-5"
         >
           <img
-            src="/openg2p-logo-horizontal.svg"
-            alt="OpenG2P"
+            src="/arti-logo.png"
+            alt="Ethiopian ARTI"
             className="w-41.75 h-auto block"
           />
           <span className="text-[20px] font-medium text-white mt-6 leading-[1.2]">{t("master_data")}</span>
@@ -88,9 +88,9 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={item.id}
                 href={item.href}
-                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(244,187,27,0.14)] text-(--color-yellow) border-l-(--color-yellow)" : "hover:bg-[rgba(244,187,27,0.08)] hover:text-white"}`}
+                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(250,168,25,0.18)] text-[#FAA819] border-l-[#FAA819]" : "hover:bg-[rgba(250,168,25,0.10)] hover:text-white"}`}
               >
-                <item.Icon size={18} className={item.isActive ? "text-(--color-yellow)" : ""} />
+                <item.Icon size={18} className={item.isActive ? "text-[#FAA819]" : ""} />
                 {item.label}
               </Link>
             );
