@@ -88,9 +88,9 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={item.id}
                 href={item.href}
-                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(244,187,27,0.14)] text-(--color-yellow) border-l-(--color-yellow)" : "hover:bg-[rgba(244,187,27,0.08)] hover:text-white"}`}
+                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(250,168,25,0.18)] text-[#FAA819] border-l-[#FAA819]" : "hover:bg-[rgba(250,168,25,0.10)] hover:text-white"}`}
               >
-                <item.Icon size={18} className={item.isActive ? "text-(--color-yellow)" : ""} />
+                <item.Icon size={18} className={item.isActive ? "text-[#FAA819]" : ""} />
                 {item.label}
               </Link>
             );
