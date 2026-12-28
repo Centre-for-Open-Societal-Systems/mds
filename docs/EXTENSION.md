@@ -129,8 +129,10 @@ The dialog checks the file in the browser (`planCsvImport` and `reviewCsvImport`
 - **Imported fields replace the entry's fields.** Always import the full set of fields.
 - Every imported row is `ACTIVE`. Blank lines are skipped.
 - One row per line: a cell cannot contain a line break.
-- Both `"` and `'` are quote characters. A lone apostrophe (`farmer's`) opens a quote and breaks
-  the row. Write such cells as `"farmer''s"`.
+- Both `"` and `'` are quote characters, and only the one that opened a quote closes it, so
+  `"farmer's choice"` is one cell. A lone apostrophe in an unquoted cell (`farmer's`) still opens
+  a quote: the row then has the wrong number of cells and is reported. Put such cells in double
+  quotes (spreadsheet programs do when the cell has a comma).
 
 ## 5. How the UI calls the API
 
@@ -233,7 +235,7 @@ again after changing the API image tag. Run `sql` and `e2e` after changing the t
 
 - The hook patches upstream internals by name. An upstream refactor can switch a feature off.
   Watch the start-up log lines (section 6) and run `tests/run.sh api` against the new image.
-- CSV import: no multi-line cells, a lone apostrophe breaks a row, and the import replaces each
+- CSV import: no multi-line cells, a lone apostrophe in an unquoted cell breaks a row (it is reported), and the import replaces each
   value's attributes.
 - Integrations is a UI prototype with no backend.
 - Fixed: the `mds_id` trigger used to turn an entry saved with no fields (`attributes` = JSON

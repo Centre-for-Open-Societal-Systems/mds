@@ -22,23 +22,25 @@ const PARENT_HEADERS = ["parent_code", "parent", "parent_id"];
 const SORT_HEADERS = ["sort_order", "sort", "order"];
 
 /**
- * Splits one CSV line into trimmed cells. Both `"` and `'` act as quote characters;
- * a doubled quote inside a quoted cell is one literal quote.
+ * Splits one CSV line into trimmed cells. Both `"` and `'` act as quote characters; only the
+ * character that opened a quote closes it, so `"farmer's choice"` is one cell. A doubled quote
+ * inside a quoted cell is one literal quote.
  */
 export function parseCSVLine(line: string): string[] {
     const values: string[] = [];
     let current = "";
-    let inQuotes = false;
+    let quote: string | null = null;
     for (let i = 0; i < line.length; i++) {
         const char = line[i];
-        if (char === '"' || char === "'") {
-            if (inQuotes && line[i + 1] === char) {
+        if (quote) {
+            if (char !== quote) current += char;
+            else if (line[i + 1] === quote) {
                 current += char;
                 i++;
-            } else {
-                inQuotes = !inQuotes;
-            }
-        } else if (char === "," && !inQuotes) {
+            } else quote = null;
+        } else if (char === '"' || char === "'") {
+            quote = char;
+        } else if (char === ",") {
             values.push(current.trim());
             current = "";
         } else {
