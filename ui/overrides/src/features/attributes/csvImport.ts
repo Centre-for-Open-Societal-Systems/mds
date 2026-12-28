@@ -1,8 +1,11 @@
 /**
  * CSV parsing for the "Import CSV" dialog (CsvImportDialog.tsx).
  *
- * Kept free of React and "@/..." imports so tests/ui can run it directly with Node.
+ * Kept free of React and "@/..." imports so tests/ui can run it directly with Node: the entry
+ * check (catalogue/entryErrors.ts) is passed in by the caller, and only its types are imported.
  */
+
+import type { FieldProblem } from "../catalogue/entryErrors";
 
 export interface CsvImportValue {
     value_code: string;
@@ -146,8 +149,19 @@ export interface CsvImportOptions {
     certificationProperty?: Record<string, any>;
 }
 
+/** A row of the CSV that will not be imported, and why. `line` is the line number in the file. */
+export interface CsvRowProblem {
+    line: number;
+    code: string;
+    problems: string[];
+}
+
 export interface CsvImportPlan {
     values: CsvImportValue[];
+    /** The file line number of each value, in the same order as `values`. */
+    lines: number[];
+    /** Rows left out while reading the file (no code, no label, more cells than columns). */
+    skipped: CsvRowProblem[];
     /** Schema to save into the draft before importing, when the list had no fields yet; else null. */
     createdSchema: Record<string, any> | null;
     /** Field names the rows carry (after mapping), for the confirmation message. */
@@ -167,12 +181,24 @@ function inferType(samples: string[]): "string" | "integer" | "number" | "boolea
     return "string";
 }
 
+const TRUE_WORDS = ["true", "yes", "1"];
+const FALSE_WORDS = ["false", "no", "0"];
+
+/**
+ * A cell as the field's type. A cell that is not of that type stays text, so the row check
+ * (checkEntryAttributes) reports it instead of a wrong value being saved.
+ */
 function typedValue(raw: string, def: any): unknown {
     if (def?.type === "number" || def?.type === "integer") {
         const num = Number(raw);
-        return isNaN(num) ? raw : num;
+        return Number.isNaN(num) ? raw : num;
     }
-    if (def?.type === "boolean") return raw.toLowerCase() === "true" || raw === "1";
+    if (def?.type === "boolean") {
+        const word = raw.toLowerCase();
+        if (TRUE_WORDS.includes(word)) return true;
+        if (FALSE_WORDS.includes(word)) return false;
+        return raw;
+    }
     return raw;
 }
 
@@ -199,13 +225,14 @@ export function planCsvImport(
     schema: Record<string, any> | null | undefined,
     options: CsvImportOptions = {},
 ): CsvImportPlan {
-    const lines = csvText
+    // Non-blank lines with their line number in the file, so problems can name the line.
+    const numbered = csvText
         .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-    if (lines.length < 2) throw new Error("CSV must have at least a header row and one data row.");
+        .map((text, i) => ({ text: text.trim(), no: i + 1 }))
+        .filter((l) => l.text);
+    if (numbered.length < 2) throw new Error("CSV must have at least a header row and one data row.");
 
-    const rawHeaders = parseCSVLine(lines[0]);
+    const rawHeaders = parseCSVLine(numbered[0].text);
     const norm = rawHeaders.map((h) => h.toLowerCase().replace(/[^a-z0-9_]/g, "_"));
     const codeIdx = norm.findIndex((h) => CODE_HEADERS.includes(h));
     const displayIdx = norm.findIndex((h) => DISPLAY_HEADERS.includes(h));
@@ -214,7 +241,8 @@ export function planCsvImport(
     if (codeIdx === -1) {
         throw new Error(`CSV must have a "code" or "value_code" column. Headers found: ${rawHeaders.join(", ")}`);
     }
-    const rows = lines.slice(1).map(parseCSVLine);
+    const dataLines = numbered.slice(1);
+    const rows = dataLines.map((l) => parseCSVLine(l.text));
 
     const props: Record<string, any> =
         schema && typeof schema.properties === "object" && schema.properties ? { ...schema.properties } : {};
@@ -266,12 +294,28 @@ export function planCsvImport(
 
     const certDef = props.certification_status;
     const values: CsvImportValue[] = [];
+    const lines: number[] = [];
+    const skipped: CsvRowProblem[] = [];
     for (let i = 0; i < rows.length; i++) {
         const cols = rows[i];
-        const code = cols[codeIdx]?.trim();
-        if (!code) continue;
+        const code = cols[codeIdx]?.trim() ?? "";
+        const fileLine = dataLines[i].no;
         const lineNo = i + 1;
-        const display = displayIdx !== -1 ? cols[displayIdx]?.trim() || code : code;
+        const label = displayIdx !== -1 ? cols[displayIdx]?.trim() ?? "" : code;
+        const rowProblems: string[] = [];
+        if (!code) rowProblems.push("Code is empty");
+        // With a label column, an empty label is a mistake; without one, the code is the label.
+        if (!label && code) rowProblems.push("Label is empty");
+        if (cols.length > rawHeaders.length) {
+            rowProblems.push(
+                `has ${cols.length} cells but the header has ${rawHeaders.length} columns (a comma inside a value needs "double quotes")`,
+            );
+        }
+        if (rowProblems.length) {
+            skipped.push({ line: fileLine, code, problems: rowProblems });
+            continue;
+        }
+        const display = label;
         const parentCode = parentIdx !== -1 ? cols[parentIdx]?.trim() || undefined : undefined;
         const sortOrder = sortIdx !== -1 && cols[sortIdx] ? Number(cols[sortIdx]) : lineNo;
 
@@ -289,13 +333,94 @@ export function planCsvImport(
             value_code: code,
             display,
             parent_code: parentCode,
-            sort_order: isNaN(sortOrder) ? lineNo : sortOrder,
+            sort_order: Number.isNaN(sortOrder) ? lineNo : sortOrder,
             status: "ACTIVE",
             attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
         });
+        lines.push(fileLine);
     }
-    if (values.length === 0) throw new Error("No valid data rows found in CSV.");
+    if (values.length === 0 && skipped.length === 0) throw new Error("No valid data rows found in CSV.");
 
     const fields = Array.from(new Set([...fieldCols.map((f) => f.key), ...(options.isCatalog ? ["certification_status"] : [])]));
-    return { values, createdSchema, fields };
+    return { values, lines, skipped, createdSchema, fields };
+}
+
+// ---------------------------------------------------------------------------
+// Row check, template and problem report
+// ---------------------------------------------------------------------------
+
+/** checkEntryAttributes from catalogue/entryErrors.ts (passed in, see the top of this file). */
+export type EntryCheck = (schema: Record<string, any> | null | undefined, attrs: Record<string, unknown>) => FieldProblem[];
+
+export interface CsvImportReview {
+    /** Rows that passed every check, ready to send. */
+    ready: CsvImportValue[];
+    /** The file line number of each ready row. */
+    readyLines: number[];
+    /** Rows that will not be imported, in file order. */
+    problems: CsvRowProblem[];
+}
+
+function problemLine(p: FieldProblem): string {
+    return p.label ? `${p.label} ${p.message}` : p.message;
+}
+
+/**
+ * Checks every row before anything is sent, so a bad row is named by its line instead of
+ * stopping the import halfway: the rows planCsvImport left out, a code used twice in the file,
+ * and each row's fields against the list's schema (the schema the CSV creates, for a fresh list).
+ * Only rows with no problem are imported.
+ */
+export function reviewCsvImport(
+    plan: CsvImportPlan,
+    schema: Record<string, any> | null | undefined,
+    check: EntryCheck,
+): CsvImportReview {
+    const effective = plan.createdSchema ?? schema;
+    const firstLine = new Map<string, number>();
+    const problems: CsvRowProblem[] = [...plan.skipped];
+    const ready: CsvImportValue[] = [];
+    const readyLines: number[] = [];
+    for (const s of plan.skipped) if (s.code && !firstLine.has(s.code)) firstLine.set(s.code, s.line);
+    plan.values.forEach((v, i) => {
+        const line = plan.lines[i];
+        const rowProblems: string[] = [];
+        const seen = firstLine.get(v.value_code);
+        if (seen !== undefined) rowProblems.push(`Code ${v.value_code} is already on line ${seen}`);
+        else firstLine.set(v.value_code, line);
+        for (const p of check(effective, v.attributes ?? {})) rowProblems.push(problemLine(p));
+        if (rowProblems.length) problems.push({ line, code: v.value_code, problems: rowProblems });
+        else {
+            ready.push(v);
+            readyLines.push(line);
+        }
+    });
+    problems.sort((a, b) => a.line - b.line);
+    return { ready, readyLines, problems };
+}
+
+function csvCell(v: string): string {
+    return /[",\r\n']/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/**
+ * The header row of a CSV that imports into this list as it is: code, display, parent_code for a
+ * hierarchical list, sort_order, then each field of the list (certification_status for a catalog).
+ */
+export function csvTemplate(
+    schema: Record<string, any> | null | undefined,
+    options: { hierarchical?: boolean; isCatalog?: boolean } = {},
+): string {
+    const props = schema && typeof schema.properties === "object" && schema.properties ? schema.properties : {};
+    const fields = Object.keys(props).filter((k) => !SYSTEM_FIELDS.has(k));
+    if (options.isCatalog) fields.push("certification_status");
+    const cols = ["code", "display", ...(options.hierarchical ? ["parent_code"] : []), "sort_order", ...fields];
+    return cols.map(csvCell).join(",") + "\n";
+}
+
+/** The rows that were not imported, as a CSV to fix them from: line, code, problem. */
+export function csvProblemReport(problems: CsvRowProblem[]): string {
+    const out = ["line,code,problem"];
+    for (const p of problems) out.push([String(p.line), p.code, p.problems.join("; ")].map(csvCell).join(","));
+    return out.join("\n") + "\n";
 }
