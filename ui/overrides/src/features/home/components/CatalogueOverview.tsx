@@ -2,7 +2,23 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowRight, BookOpen, Database } from "lucide-react";
+import {
+    ArrowRight,
+    Beef,
+    BookOpen,
+    ChevronRight,
+    Clock,
+    Database,
+    History,
+    Layers,
+    Leaf,
+    MapPin,
+    ShieldCheck,
+    Sprout,
+    Tractor,
+    Wheat,
+    type LucideIcon,
+} from "lucide-react";
 import { Link, useRouter } from "@/i18n/navigation";
 import SearchInput from "@/components/SearchInput";
 import Button from "@/components/Button";
@@ -15,14 +31,12 @@ import {
     ErrorBox,
     Panel,
     StatusBadge,
-    formatDate,
     formatDateTime,
     localizedLabel,
     personLabel,
 } from "@/features/catalogue/components/ui";
 import { themeKey, themeLabel, themesOf } from "@/features/catalogue/theme";
 import type {
-    CatalogueGeoLevel,
     ChangeEvent,
     GetChangesResponse,
     GetGeoLevelsResponse,
@@ -55,30 +69,156 @@ const isCatalogItem = (item: ListSummary) => isCatalogDataset(item);
 const listHref = (item: ListSummary) =>
     `${datasetHref(item.list_id)}?type=${isCatalogItem(item) ? "catalog" : "lookup"}`;
 
-function SectionTitle({ title, href, linkLabel }: { title: string; href?: string; linkLabel?: string }) {
+// ATI palette tones. Class names are written out in full so Tailwind generates them.
+type Tone = "green" | "orange" | "red" | "yellow" | "green1" | "soil" | "aqua";
+const TONES: Record<Tone, { card: string; solid: string; soft: string; icon: string; pill: string }> = {
+    green: {
+        card: "bg-linear-to-br from-[#009147]/12 to-[#009147]/4 border-[#009147]/15",
+        solid: "bg-[#009147] text-white",
+        soft: "bg-[#009147]/12",
+        icon: "text-[#00703A]",
+        pill: "bg-[#009147]/12 text-[#00703A]",
+    },
+    orange: {
+        card: "bg-linear-to-br from-[#FAA819]/22 to-[#FAA819]/6 border-[#FAA819]/25",
+        solid: "bg-[#FAA819] text-white",
+        soft: "bg-[#FAA819]/18",
+        icon: "text-[#B36E00]",
+        pill: "bg-[#FAA819]/20 text-[#7A4B00]",
+    },
+    red: {
+        card: "bg-linear-to-br from-[#DB2727]/14 to-[#DB2727]/4 border-[#DB2727]/15",
+        solid: "bg-[#DB2727] text-white",
+        soft: "bg-[#DB2727]/12",
+        icon: "text-[#DB2727]",
+        pill: "bg-[#DB2727]/12 text-[#A11B1B]",
+    },
+    yellow: {
+        card: "bg-linear-to-br from-[#FFDB00]/25 to-[#FFDB00]/6 border-[#FFDB00]/30",
+        solid: "bg-[#FFDB00] text-[#00703A]",
+        soft: "bg-[#FFDB00]/25",
+        icon: "text-[#8A7600]",
+        pill: "bg-[#FFDB00]/30 text-[#5C4F00]",
+    },
+    green1: {
+        card: "bg-linear-to-br from-[#91AC34]/18 to-[#91AC34]/5 border-[#91AC34]/20",
+        solid: "bg-[#91AC34] text-white",
+        soft: "bg-[#91AC34]/18",
+        icon: "text-[#5E7020]",
+        pill: "bg-[#91AC34]/18 text-[#4A5A18]",
+    },
+    soil: {
+        card: "bg-linear-to-br from-[#625641]/14 to-[#625641]/4 border-[#625641]/15",
+        solid: "bg-[#625641] text-white",
+        soft: "bg-[#625641]/12",
+        icon: "text-[#625641]",
+        pill: "bg-[#625641]/12 text-[#4A412F]",
+    },
+    aqua: {
+        card: "bg-linear-to-br from-[#6FCCDD]/22 to-[#6FCCDD]/6 border-[#6FCCDD]/25",
+        solid: "bg-[#6FCCDD] text-[#0B4F5C]",
+        soft: "bg-[#6FCCDD]/22",
+        icon: "text-[#1F7F90]",
+        pill: "bg-[#6FCCDD]/25 text-[#0B4F5C]",
+    },
+};
+
+// A colour and an icon per catalogue group; groups not listed take the next palette colour.
+const GROUP_STYLE: Record<string, { tone: Tone; Icon: LucideIcon }> = {
+    crop: { tone: "green", Icon: Leaf },
+    input: { tone: "orange", Icon: Tractor },
+    livestock: { tone: "red", Icon: Beef },
+    seed: { tone: "green1", Icon: Sprout },
+    agriculture: { tone: "yellow", Icon: Wheat },
+    core: { tone: "soil", Icon: Layers },
+    geography: { tone: "aqua", Icon: MapPin },
+};
+const FALLBACK_TONES: Tone[] = ["aqua", "soil", "green1", "orange", "green", "red", "yellow"];
+function groupStyle(key: string, index: number): { tone: Tone; Icon: LucideIcon } {
+    return GROUP_STYLE[key] ?? { tone: FALLBACK_TONES[index % FALLBACK_TONES.length], Icon: Database };
+}
+
+function IconBubble({ tone, Icon, size = "md" }: { tone: Tone; Icon: LucideIcon; size?: "md" | "lg" }) {
+    const box = size === "lg" ? "h-14 w-14" : "h-11 w-11";
     return (
-        <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-[18px] font-semibold text-black">{title}</h2>
-            {href && linkLabel ? (
-                <Link
-                    href={href}
-                    className="flex items-center gap-1 text-[14px] font-medium text-[#ED7C22] hover:underline"
-                >
-                    {linkLabel}
-                    <ArrowRight size={14} />
-                </Link>
-            ) : null}
+        <span className={`flex ${box} shrink-0 items-center justify-center rounded-full shadow-sm ${TONES[tone].solid}`}>
+            <Icon size={size === "lg" ? 26 : 20} strokeWidth={2.2} />
+        </span>
+    );
+}
+
+function CardHeader({
+    title,
+    sub,
+    Icon,
+    tone,
+    href,
+    linkLabel,
+    right,
+}: {
+    title: string;
+    sub?: string;
+    Icon: LucideIcon;
+    tone: Tone;
+    href?: string;
+    linkLabel?: string;
+    right?: ReactNode;
+}) {
+    return (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+                <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${TONES[tone].soft}`}>
+                    <Icon size={20} className={TONES[tone].icon} strokeWidth={2.2} />
+                </span>
+                <div>
+                    <h2 className="text-[18px] font-semibold leading-tight text-black">{title}</h2>
+                    {sub ? <p className="text-[13px] text-gray-500">{sub}</p> : null}
+                </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+                {right}
+                {href && linkLabel ? (
+                    <Link
+                        href={href}
+                        className="flex items-center gap-1 whitespace-nowrap text-[14px] font-semibold text-[#00703A] hover:underline"
+                    >
+                        {linkLabel}
+                        <ArrowRight size={14} />
+                    </Link>
+                ) : null}
+            </div>
         </div>
     );
 }
 
-function StatTile({ label, value, sub, href }: { label: string; value: ReactNode; sub?: ReactNode; href: string }) {
-    const className = "block rounded-[10px] bg-white p-4 shadow-sm transition-colors hover:bg-[#f4bb1b]/10";
+function StatCard({
+    label,
+    value,
+    sub,
+    href,
+    tone,
+    Icon,
+}: {
+    label: string;
+    value: ReactNode;
+    sub?: ReactNode;
+    href: string;
+    tone: Tone;
+    Icon: LucideIcon;
+}) {
+    const className = `group relative flex items-center gap-4 overflow-hidden rounded-2xl border p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${TONES[tone].card}`;
     const body = (
         <>
-            <div className="text-[13px] font-semibold uppercase tracking-wide text-gray-500">{label}</div>
-            <div className="mt-1 text-[28px] font-semibold leading-tight text-black">{value}</div>
-            {sub ? <div className="mt-0.5 truncate text-[13px] text-gray-600">{sub}</div> : null}
+            <IconBubble tone={tone} Icon={Icon} size="lg" />
+            <div className="min-w-0">
+                <div className="text-[15px] font-semibold text-gray-800">{label}</div>
+                <div className="text-[30px] font-bold leading-tight text-black">{value}</div>
+                {sub ? <div className="truncate text-[13px] text-gray-600">{sub}</div> : null}
+            </div>
+            {/* soft wave in the corner */}
+            <svg className="pointer-events-none absolute -right-6 -bottom-6 h-24 w-40 opacity-40" viewBox="0 0 160 96" aria-hidden="true">
+                <path d="M0 70 C40 40 80 100 160 50 L160 96 L0 96 Z" fill="white" />
+            </svg>
         </>
     );
     return href.startsWith("#") ? (
@@ -90,29 +230,6 @@ function StatTile({ label, value, sub, href }: { label: string; value: ReactNode
             {body}
         </Link>
     );
-}
-
-/** Levels root first, each followed by its children (the geography's level chain). */
-function orderLevels(levels: CatalogueGeoLevel[]): CatalogueGeoLevel[] {
-    const ids = new Set(levels.map((l) => l.level_id));
-    const out: CatalogueGeoLevel[] = [];
-    const visit = (parent: string | null) => {
-        for (const l of levels) {
-            const p = l.parent_level_id && ids.has(l.parent_level_id) ? l.parent_level_id : null;
-            if (p === parent && !out.includes(l)) {
-                out.push(l);
-                visit(l.level_id);
-            }
-        }
-    };
-    visit(null);
-    return [...out, ...levels.filter((l) => !out.includes(l))];
-}
-
-/** Number of active administrative units of one level in a version (one `get_geo_units` row + total). */
-function LevelUnitCount({ version, level }: { version: number; level: string }) {
-    const { data } = useCatalogueQuery<GetGeoUnitsResponse>("get_geo_units", { version, level }, ONE_ROW);
-    return <span className="font-semibold text-black">{data ? data.total.toLocaleString() : "…"}</span>;
 }
 
 interface PendingItem {
@@ -128,7 +245,7 @@ interface PendingItem {
  * Home page: separated primarily by Catalogs vs Lookups, and grouped by Group (theme) underneath,
  * alongside Geography in effect, Pending work, and Recent activity.
  */
-export default function CatalogueOverview() {
+export default function CatalogueOverview({ only }: { only?: "pending" } = {}) {
     const t = useTranslations();
     const locale = useLocale();
     const router = useRouter();
@@ -141,7 +258,7 @@ export default function CatalogueOverview() {
     const listsQuery = useCatalogueQuery<GetListsResponse>("get_lists", LISTS_PAYLOAD);
     const geoVersionsQuery = useCatalogueQuery<GetGeoVersionsResponse>("get_geo_versions", EMPTY);
     const releasesQuery = useCatalogueQuery<GetReleasesResponse>("get_releases", EMPTY);
-    const recentQuery = useCatalogueQuery<GetChangesResponse>("get_changes", RECENT_PAYLOAD);
+    const recentQuery = useCatalogueQuery<GetChangesResponse>("get_changes", only ? null : RECENT_PAYLOAD);
 
     const lists = useMemo(() => listsQuery.data?.lists ?? [], [listsQuery.data]);
     const geoVersions = useMemo(() => geoVersionsQuery.data?.versions ?? [], [geoVersionsQuery.data]);
@@ -161,9 +278,8 @@ export default function CatalogueOverview() {
     const geoDraft = findOpenDraft(geoVersions);
     const levelsQuery = useCatalogueQuery<GetGeoLevelsResponse>(
         "get_geo_levels",
-        currentGeoNo != null ? { version: currentGeoNo } : null,
+        currentGeoNo != null && !only ? { version: currentGeoNo } : null,
     );
-    const levels = useMemo(() => orderLevels(levelsQuery.data?.levels ?? []), [levelsQuery.data]);
     const geoShown = levelsQuery.data?.version ?? currentGeo;
 
     const label = useCallback(
@@ -263,7 +379,7 @@ export default function CatalogueOverview() {
                     <li key={i.key}>
                         <Link
                             href={i.href}
-                            className="flex items-center justify-between gap-3 py-2 hover:bg-gray-50"
+                            className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-white/70"
                         >
                             <div className="min-w-0">
                                 <div className="truncate text-[15px] text-black">{i.label}</div>
@@ -272,7 +388,7 @@ export default function CatalogueOverview() {
                             <div className="flex shrink-0 items-center gap-2">
                                 <StatusBadge status={i.status} label={t(`cat_status_${i.status}`)} />
                                 {i.canAct ? (
-                                    <span className="text-[13px] font-medium text-[#ED7C22]">
+                                    <span className="text-[13px] font-semibold text-[#00703A]">
                                         {i.status === "SUBMITTED" ? t("home_review") : t("home_continue")}
                                     </span>
                                 ) : null}
@@ -283,39 +399,61 @@ export default function CatalogueOverview() {
             </ul>
         );
 
+    const tabClass = (active: boolean) =>
+        `inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[14px] font-semibold transition-colors cursor-pointer ${
+            active ? "bg-white text-black shadow-xs" : "text-gray-600 hover:text-black"
+        }`;
+    const pendingTotal = pending.submitted.length + pending.drafts.length;
+
+    const pendingPanel = (
+        <div id="pending" className={`rounded-2xl border p-5 shadow-sm ${pendingTotal ? TONES.yellow.card : TONES.green.card}`}>
+            <CardHeader
+                title={t("home_pending")}
+                Icon={pendingTotal ? Clock : ShieldCheck}
+                tone={pendingTotal ? "orange" : "green"}
+                href={only ? undefined : "/pending-work"}
+                linkLabel={only ? undefined : t("home_open")}
+            />
+            <h3 className="text-[12px] font-semibold uppercase tracking-wide text-gray-600">{t("home_awaiting_approval")}</h3>
+            {pendingList(pending.submitted, t("home_nothing_awaiting"))}
+            <h3 className="mt-3 text-[12px] font-semibold uppercase tracking-wide text-gray-600">{t("home_drafts_in_progress")}</h3>
+            {pendingList(pending.drafts, t("home_no_drafts"))}
+        </div>
+    );
+
+    // The Pending work menu: the same list, on its own page.
+    if (only === "pending") {
+        return (
+            <div className="space-y-6">
+                <div>
+                    <h1 className="text-[24px] font-semibold text-black">{t("home_pending")}</h1>
+                    <p className="text-[14px] text-gray-600">
+                        {t("home_pending_sub", { submitted: pending.submitted.length, drafts: pending.drafts.length })}
+                    </p>
+                </div>
+                <ErrorBox message={listsQuery.error || geoVersionsQuery.error || releasesQuery.error} />
+                {pendingPanel}
+            </div>
+        );
+    }
+
     return (
         <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 className="text-[24px] font-semibold text-black">{t("home_title")}</h1>
-                    <p className="text-[14px] text-gray-600">{t("home_hint")}</p>
-                </div>
-                <form
-                    className="flex items-center gap-2"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        goSearch();
-                    }}
-                >
-                    <SearchInput value={search} onChange={setSearch} placeholder={t("search_attributes")} width="w-72" />
-                    <Button type="submit" variant="warning">
-                        {t("search")}
-                    </Button>
-                </form>
-            </div>
-
             <ErrorBox message={listsQuery.error} />
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <StatTile
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3 2xl:grid-cols-[1fr_1fr_1fr_1.15fr]">
+                <StatCard
                     label={t("reference_data")}
                     href="/datasets?type=catalog"
+                    tone="green"
+                    Icon={Database}
                     value={listsQuery.data ? catalogLists.length : "…"}
-                    sub={listsQuery.data ? `${lookupLists.length} lookups` : undefined}
                 />
-                <StatTile
+                <StatCard
                     label={t("geo_locations")}
                     href="/geo-locations"
+                    tone="orange"
+                    Icon={MapPin}
                     value={currentGeoNo != null ? `v${currentGeoNo}` : "—"}
                     sub={
                         geoShown?.unit_count != null
@@ -325,184 +463,114 @@ export default function CatalogueOverview() {
                               : undefined
                     }
                 />
-                <StatTile
+                <StatCard
                     label={t("home_pending")}
-                    href="#pending"
-                    value={pending.submitted.length + pending.drafts.length}
-                    sub={t("home_pending_sub", { submitted: pending.submitted.length, drafts: pending.drafts.length })}
+                    href="/pending-work"
+                    tone="red"
+                    Icon={Clock}
+                    value={pendingTotal}
+                    sub={
+                        pendingTotal === 0
+                            ? "No pending approvals"
+                            : t("home_pending_sub", { submitted: pending.submitted.length, drafts: pending.drafts.length })
+                    }
                 />
+                <form
+                    className="flex items-center gap-2 self-start rounded-2xl bg-white p-2 shadow-sm md:col-span-3 2xl:col-span-1"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        goSearch();
+                    }}
+                >
+                    <div className="min-w-0 flex-1">
+                        <SearchInput value={search} onChange={setSearch} placeholder={t("search_attributes")} width="w-full" />
+                    </div>
+                    <Button type="submit" variant="warning">
+                        {t("search")}
+                    </Button>
+                </form>
             </div>
 
-            <div className="grid gap-6 xl:grid-cols-3">
-                <Panel className="xl:col-span-2">
-                    {/* Primary separation: Catalogs vs Lookups, then grouped by Group */}
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                        <div className="inline-flex rounded-lg bg-gray-100 p-1">
-                            <button
-                                type="button"
-                                onClick={() => setOverviewType("catalog")}
-                                className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-[14px] font-semibold transition-colors cursor-pointer ${
-                                    overviewType === "catalog"
-                                        ? "bg-white text-black shadow-xs"
-                                        : "text-gray-600 hover:text-black"
-                                }`}
-                            >
-                                <Database size={15} className={overviewType === "catalog" ? "text-[#ED7C22]" : ""} />
-                                <span>Catalogues</span>
-                                <span className="rounded-full bg-[#f4bb1b]/25 px-2 py-0.5 text-[12px] text-black">
-                                    {catalogLists.length}
-                                </span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setOverviewType("lookup")}
-                                className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-[14px] font-semibold transition-colors cursor-pointer ${
-                                    overviewType === "lookup"
-                                        ? "bg-white text-black shadow-xs"
-                                        : "text-gray-600 hover:text-black"
-                                }`}
-                            >
-                                <BookOpen size={15} className={overviewType === "lookup" ? "text-[#ED7C22]" : ""} />
-                                <span>Lookups</span>
-                                <span className="rounded-full bg-[#f4bb1b]/25 px-2 py-0.5 text-[12px] text-black">
-                                    {lookupLists.length}
-                                </span>
-                            </button>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                            <SearchInput
-                                value={panelFilter}
-                                onChange={setPanelFilter}
-                                placeholder={overviewType === "catalog" ? "Filter catalogues..." : "Filter lookups..."}
-                                width="w-48 sm:w-56"
-                            />
-                            <Link
-                                href={`/datasets?type=${overviewType}`}
-                                className="flex items-center gap-1 whitespace-nowrap text-[14px] font-medium text-[#ED7C22] hover:underline"
-                            >
-                                {overviewType === "catalog"
-                                    ? `All ${catalogLists.length} catalogues`
-                                    : `All ${lookupLists.length} lookups`}
-                                <ArrowRight size={14} />
-                            </Link>
-                        </div>
-                    </div>
+            <div className="space-y-6">
+                <Panel className="rounded-2xl!">
+                    <CardHeader
+                        title={overviewType === "catalog" ? "Catalogues" : "Lookups"}
+                        sub={overviewType === "catalog" ? "Manage your data catalogues" : "Reference lists used by the catalogues"}
+                        Icon={overviewType === "catalog" ? Database : BookOpen}
+                        tone="green"
+                        href={`/datasets?type=${overviewType}`}
+                        linkLabel="View all"
+                        right={
+                            <>
+                                <div className="inline-flex rounded-xl bg-gray-100 p-1">
+                                    <button type="button" onClick={() => setOverviewType("catalog")} className={tabClass(overviewType === "catalog")}>
+                                        <span>Catalogues</span>
+                                        <span className={`rounded-full px-2 py-0.5 text-[12px] ${TONES.green.pill}`}>{catalogLists.length}</span>
+                                    </button>
+                                    <button type="button" onClick={() => setOverviewType("lookup")} className={tabClass(overviewType === "lookup")}>
+                                        <span>Lookups</span>
+                                        <span className={`rounded-full px-2 py-0.5 text-[12px] ${TONES.aqua.pill}`}>{lookupLists.length}</span>
+                                    </button>
+                                </div>
+                                <SearchInput
+                                    value={panelFilter}
+                                    onChange={setPanelFilter}
+                                    placeholder={overviewType === "catalog" ? "Filter catalogues..." : "Filter lookups..."}
+                                    width="w-44 sm:w-52"
+                                />
+                            </>
+                        }
+                    />
 
                     {listsQuery.loading && !listsQuery.data ? (
                         <p className="text-[14px] text-gray-500">{t("loading")}</p>
                     ) : groupedItems.length === 0 ? (
                         <p className="py-4 text-[14px] text-gray-500">{t("no_results")}</p>
                     ) : (
-                        <div className="space-y-4">
-                            {groupedItems.map((g) => (
-                                <section key={g.key || "other"} className="rounded-lg border border-gray-100 bg-gray-50/40 p-3.5">
-                                    <div className="mb-2.5 flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2">
-                                            <Link
-                                                href={`/datasets?type=${overviewType}&theme=${encodeURIComponent(g.key || "other")}`}
-                                                className="text-[15px] font-semibold text-black hover:underline"
-                                            >
+                        <ul className="divide-y divide-gray-100 border-t border-gray-100">
+                            {groupedItems.map((g, index) => {
+                                const { tone, Icon } = groupStyle(g.key, index);
+                                const groupHref = `/datasets?type=${overviewType}&theme=${encodeURIComponent(g.key || "other")}`;
+                                return (
+                                    <li key={g.key || "other"} className="group flex items-center gap-4 rounded-xl px-2 py-3.5 transition-colors hover:bg-gray-50">
+                                        <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${TONES[tone].soft}`}>
+                                            <Icon size={22} className={TONES[tone].icon} strokeWidth={2.2} />
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <Link href={groupHref} className="text-[16px] font-semibold text-black hover:underline">
                                                 {themeLabel(g.key, t)}
                                             </Link>
-                                            <span className="rounded-full bg-[#f4bb1b]/25 px-2 py-0.5 text-[12px] font-semibold text-black">
-                                                {g.lists.length}
-                                            </span>
+                                            <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-gray-500">
+                                                {g.lists.map((l) => (
+                                                    <Link key={l.list_id} href={listHref(l)} title={l.list_code ?? l.list_id} className="hover:text-[#00703A] hover:underline">
+                                                        {label(l)}
+                                                        {l.open_draft_status ? (
+                                                            <span className="ml-1 text-[#DB2727]" title={t(`cat_status_${l.open_draft_status}`)}>
+                                                                •
+                                                            </span>
+                                                        ) : null}
+                                                    </Link>
+                                                ))}
+                                            </div>
                                         </div>
-                                        <Link
-                                            href={`/datasets?type=${overviewType}&theme=${encodeURIComponent(g.key || "other")}`}
-                                            className="text-[12px] font-medium text-gray-500 hover:text-[#ED7C22]"
-                                        >
-                                            View group →
+                                        <span className={`shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold ${TONES.green.pill}`}>
+                                            {g.lists.length} {g.lists.length === 1 ? "item" : "items"}
+                                        </span>
+                                        <Link href={groupHref} aria-label={`Open ${themeLabel(g.key, t)}`} className="shrink-0 rounded-full p-1 text-gray-400 transition-colors group-hover:text-[#00703A]">
+                                            <ChevronRight size={20} />
                                         </Link>
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        {g.lists.map((l) => (
-                                            <Link
-                                                key={l.list_id}
-                                                href={listHref(l)}
-                                                title={l.list_code ?? l.list_id}
-                                                className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] font-medium text-gray-800 shadow-2xs transition-colors hover:border-[#ED7C22] hover:text-black"
-                                            >
-                                                {label(l)}
-                                                {l.open_draft_status ? (
-                                                    <span className="ml-1.5 text-[#ED7C22]" title={t(`cat_status_${l.open_draft_status}`)}>
-                                                        •
-                                                    </span>
-                                                ) : null}
-                                            </Link>
-                                        ))}
-                                    </div>
-                                </section>
-                            ))}
-                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
                     )}
                 </Panel>
 
-                <div className="space-y-6">
-                    <Panel>
-                        <SectionTitle title={t("geo_locations")} href="/geo-locations" linkLabel={t("home_open")} />
-                        <ErrorBox message={geoVersionsQuery.error || levelsQuery.error} />
-                        {currentGeoNo == null ? (
-                            <p className="text-[14px] text-gray-500">
-                                {geoVersionsQuery.data ? t("cat_geo_empty") : t("loading")}
-                            </p>
-                        ) : (
-                            <div className="space-y-3 text-[14px]">
-                                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                                    <dt className="text-gray-500">{t("cat_country")}</dt>
-                                    <dd className="text-black">{geoShown?.country || config?.country || "—"}</dd>
-                                    <dt className="text-gray-500">{t("cat_version")}</dt>
-                                    <dd className="text-black">
-                                        v{currentGeoNo}{" "}
-                                        <StatusBadge status="LATEST" label={t("cat_in_effect")} />
-                                    </dd>
-                                    <dt className="text-gray-500">{t("cat_effective_from")}</dt>
-                                    <dd className="text-black">{formatDate(geoShown?.effective_from)}</dd>
-                                </dl>
-                                {levels.length ? (
-                                    <table className="w-full text-[14px]">
-                                        <thead>
-                                            <tr className="text-left text-[13px] text-[#ED7C22]">
-                                                <th className="pb-1 font-semibold">{t("geo_level")}</th>
-                                                <th className="pb-1 text-right font-semibold">{t("cat_units")}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {levels.map((l) => (
-                                                <tr key={l.level_id} className="border-t border-gray-100">
-                                                    <td className="py-1 text-gray-800">
-                                                        {localizedLabel(l.display || l.level_mnemonic, l.display_i18n, locale)}
-                                                    </td>
-                                                    <td className="py-1 text-right">
-                                                        <LevelUnitCount version={currentGeoNo} level={l.level_id} />
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                ) : null}
-                            </div>
-                        )}
-                    </Panel>
-
-                    <Panel>
-                        <div id="pending" className="scroll-mt-4" />
-                        <SectionTitle title={t("home_pending")} />
-                        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-gray-500">
-                            {t("home_awaiting_approval")}
-                        </h3>
-                        {pendingList(pending.submitted, t("home_nothing_awaiting"))}
-                        <h3 className="mt-3 text-[13px] font-semibold uppercase tracking-wide text-gray-500">
-                            {t("home_drafts_in_progress")}
-                        </h3>
-                        {pendingList(pending.drafts, t("home_no_drafts"))}
-                    </Panel>
-                </div>
+                {pendingPanel}
             </div>
 
-            <Panel>
-                <SectionTitle title={t("home_recent_activity")} href="/changes" linkLabel={t("home_all_activity")} />
+            <Panel className="rounded-2xl!">
+                <CardHeader title={t("home_recent_activity")} Icon={History} tone="aqua" href="/changes" linkLabel={t("home_all_activity")} />
                 <ErrorBox message={recentQuery.error} />
                 {recentQuery.loading && !recentQuery.data ? (
                     <p className="text-[14px] text-gray-500">{t("loading")}</p>
@@ -516,7 +584,7 @@ export default function CatalogueOverview() {
                                 e.version_no != null ? ` · v${e.version_no}` : ""
                             }`;
                             return (
-                                <li key={e.event_id} className="grid gap-x-4 gap-y-0.5 py-2 text-[13px] md:grid-cols-[170px_1fr]">
+                                <li key={e.event_id} className="grid gap-x-4 gap-y-0.5 py-2.5 text-[13px] md:grid-cols-[170px_1fr]">
                                     <span className="whitespace-nowrap text-gray-500">{formatDateTime(e.at)}</span>
                                     <div className="min-w-0">
                                         <div className="flex flex-wrap items-baseline gap-x-3">
@@ -527,13 +595,10 @@ export default function CatalogueOverview() {
                                             ) : (
                                                 <span className="font-medium text-black">{subject}</span>
                                             )}
-                                            <span className="font-mono text-gray-600">{e.event_type}</span>
+                                            <span className={`rounded-full px-2 py-0.5 font-mono text-[12px] ${TONES.aqua.pill}`}>{e.event_type}</span>
                                             <span className="text-gray-600">{personLabel(e.actor, e.actor_name)}</span>
                                         </div>
-                                        <div
-                                            className="truncate text-gray-700"
-                                            title={e.details ? JSON.stringify(e.details) : ""}
-                                        >
+                                        <div className="truncate text-gray-700" title={e.details ? JSON.stringify(e.details) : ""}>
                                             {describeChange(e, t)}
                                         </div>
                                     </div>
