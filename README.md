@@ -281,3 +281,17 @@ Requested protection for `develop` and `staging` (set by an organisation admin):
 - `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
 - `staging`: builds and deploys to namespace `staging` (mds-staging)
 - Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)
+
+### Promote button
+
+Instead of merging the promotion pull request, run **Promote branch** in Actions with its number. It takes only an open
+pull request of this repository from `develop` to `staging` or from `staging` to `main`, wants the latest run of every
+workflow on its last commit to be green, and then moves the target branch to exactly that commit, without a merge
+commit. It never forces.
+
+- It refuses when the target branch has commits that the source branch lacks, and names them. A pull request merged with
+  a merge commit leaves such a commit: bring the target branch back into the source branch first.
+- It refuses when the commit has no check at all.
+- The move starts no GitHub workflow that runs on a push.
+- A promotion that GitHub refuses because it changes a workflow file has to be pushed by hand.
+- GitHub shows the button only when `promote.yml` is on the default branch.
