@@ -69,14 +69,14 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="bg-[#625641] text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
+      <aside className="bg-[#009147] text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
         <Link
           href="/"
           title={t("home")}
           className="px-6 pb-7 flex flex-col items-start border-b border-[rgba(255,255,255,0.08)] mb-5"
         >
           <img
-            src="/arti-logo.png"
+            src="/arti-logo-white.png"
             alt="Ethiopian ARTI"
             className="w-41.75 h-auto block"
           />
@@ -88,9 +88,9 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={item.id}
                 href={item.href}
-                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(250,168,25,0.18)] text-[#FAA819] border-l-[#FAA819]" : "hover:bg-[rgba(250,168,25,0.10)] hover:text-white"}`}
+                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.85)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(0,0,0,0.18)] text-[#FFDB00] border-l-[#FFDB00]" : "hover:bg-[rgba(0,0,0,0.10)] hover:text-white"}`}
               >
-                <item.Icon size={18} className={item.isActive ? "text-[#FAA819]" : ""} />
+                <item.Icon size={18} className={item.isActive ? "text-[#FFDB00]" : ""} />
                 {item.label}
               </Link>
             );
