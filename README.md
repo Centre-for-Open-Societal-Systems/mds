@@ -265,13 +265,13 @@ Under **Geography → Boundaries**:
 | --- | --- | --- |
 | `develop` | Integration branch. Every change is a pull request into `develop`. | New Dev |
 | `staging` | What runs on staging. Changes only through a promotion pull request. | staging |
-| `main` | Released code; release tags are cut here. | (release) |
+| `main` | Released code; release tags are cut here. Publishes, by digest, the master-data images Commons staging runs. | (prod Commons, through oan-helm) |
 
 1. Branch from `develop` (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and open the pull request against `develop`. Merge once the checks are green and the change is reviewed.
 2. The merge builds and delivers to New Dev automatically.
 3. **Promotion:** a maintainer opens one pull request `develop` → `staging` and merges it with a merge commit (no squash or rebase, so `staging` keeps the commits New Dev ran). The push to `staging` builds and delivers to staging. (This job also polls for new commits every 5 minutes and re-runs every 6 hours to renew the ECR pull secret.)
 4. Never commit to `staging` directly. A fix goes into `develop` first and is promoted.
-5. Release: pull request `staging` → `main` after staging sign-off, then tag.
+5. Release: pull request `staging` → `main` after staging sign-off, merged with a merge commit, then tag. `main` must hold exactly code staging ran (`ci/check_promotion.sh`, run by Jenkins and the GitHub workflow `Promotion`); a pull request into `staging` from anything but `develop`, or into `main` from anything but `staging`, fails.
 
 Requested protection for `develop` and `staging` (set by an organisation admin): pull request required, checks green, no force push, no deletion. The default branch should be `develop`.
 
@@ -280,4 +280,5 @@ Requested protection for `develop` and `staging` (set by an organisation admin):
 - Jenkins job: MDS » mds
 - `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
 - `staging`: builds and deploys to namespace `staging` (mds-staging)
+- `main`: builds and deploys nothing. 'Publish from main' reads the `master-data-ui` and `master-data-api` digests oan-helm pins for Commons staging (`ci/commons_staging_pins.py`), checks each image's `org.opencontainers.image.revision` has main's tree, and tags those manifests `openg2p/mds/<name>:main-<commit12>` (`ci/promote_main.py`; same digest, a tag is never moved). The references are archived as `oan-images-main.json` for oan-helm, whose gated job delivers Commons.
 - Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)

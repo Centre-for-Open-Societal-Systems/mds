@@ -4,7 +4,16 @@
 // Branch -> environment on the MDS-dev-staging server (single-node RKE2):
 //   develop  -> namespace "develop"  https://mds-dev.oanstaging.com      (automatic)
 //   staging  -> namespace "staging"  https://mds-staging.oanstaging.com  (automatic)
-//   anything else (main, feature branches, PRs) -> lint only, nothing is built or deployed
+//   main     -> publish (automatic, nothing is built or deployed): the master-data images Commons staging runs
+//               become main's, by digest (stage 'Publish from main' below)
+//   anything else (feature branches, PRs) -> lint only, nothing is built or deployed
+//
+// Publish (main): ci/check_promotion.sh main requires main's tree to be the tree of a staging commit (main changes
+// only by a staging -> main merge commit). ci/commons_staging_pins.py reads the master-data-ui and master-data-api
+// digests oan-helm pins for Commons staging (environments/staging/values/commons-services.yaml), the artifacts UAT
+// ran, and ci/promote_main.py tags those very manifests <registry>/openg2p/mds/<name>:main-<commit12> after checking
+// each image's org.opencontainers.image.revision has main's tree. Same digest, no rebuild; a tag is never moved. The
+// references are archived as oan-images-main.json, for oan-helm to pin; Commons is deployed only by oan-helm's job.
 //
 // A deploy:
 //   1. lints the Python/JS files and docker-compose.yml
@@ -59,8 +68,9 @@ def isTimer() {
     return !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
 }
 
-// lint | refresh (timer: only renew the ECR pull secret) | deploy | verify | backup | rollback
+// lint | publish (main) | refresh (timer: only renew the ECR pull secret) | deploy | verify | backup | rollback
 def mode() {
+    if (env.BRANCH_NAME == 'main' && !env.CHANGE_ID) { return 'publish' }
     if (!targetEnv()) { return 'lint' }
     if (isTimer())    { return 'refresh' }
     return params.ACTION
@@ -230,7 +240,7 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
 
     stages {
         stage('Lint') {
-            when { expression { mode() in ['lint', 'deploy'] } }
+            when { expression { mode() in ['lint', 'deploy', 'publish'] } }
             steps {
                 script {
                     [params.UPSTREAM_API, params.UPSTREAM_UI, params.UPSTREAM_SEED].each { img ->
@@ -246,12 +256,13 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                     if (!(upstreamUiRef() ==~ /^[0-9a-f]{7,40}$/)) {
                         error "UPSTREAM_UI_REF must be a commit SHA, not '${upstreamUiRef()}'"
                     }
-                    currentBuild.description = mode() == 'lint' ? 'lint only' : "${mode()} -> ${targetEnv()}"
+                    currentBuild.description = mode() == 'lint' ? 'lint only' : mode() == 'publish' ? 'publish main' : "${mode()} -> ${targetEnv()}"
                 }
                 sh '''
                     set -e
                     python3 -m py_compile *.py && echo "python: OK"
-                    bash -n ci/ecr-pull-secret.sh && bash -n ci/sync-ansible.sh && echo "ci scripts: OK"
+                    bash -n ci/ecr-pull-secret.sh && bash -n ci/sync-ansible.sh && bash -n ci/check_promotion.sh && echo "ci scripts: OK"
+                    python3 -m unittest discover -s ci -p 'test_*.py' && echo "ci tests: OK"
                     # The API image carries the root hook; the server copy must be the same file.
                     cmp sitecustomize.py deploy/ansible/files/mds-hooks/sitecustomize.py && echo "hook copies: OK"
                     if command -v node >/dev/null 2>&1; then
@@ -265,6 +276,39 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                       echo "docker compose not available on this agent, skipping compose check"
                     fi
                 '''
+            }
+        }
+
+        stage('Promotion path') {
+            // develop -> staging -> main only (ci/check_promotion.sh); a pull request from elsewhere fails here.
+            when { changeRequest() }
+            steps {
+                // A fork's branch may be called staging too: only this repository's branches count.
+                withEnv(["PROMOTION_HEAD=${env.CHANGE_FORK ? 'fork' : env.CHANGE_BRANCH}"]) {
+                    sh 'bash ci/check_promotion.sh pull-request "$CHANGE_TARGET" "$PROMOTION_HEAD"'
+                }
+            }
+        }
+
+        // main: no build and no deploy. The master-data images Commons staging runs (by digest) become main's.
+        stage('Publish from main') {
+            when { expression { mode() == 'publish' } }
+            steps {
+                sh 'bash ci/check_promotion.sh main'
+                withAws {
+                    script { resolveRegistry() }
+                    sh '''
+                        set -eu
+                        images=$(python3 ci/commons_staging_pins.py)
+                        echo "Commons staging runs:"; printf '  %s\\n' $images
+                        python3 ci/promote_main.py promote --out oan-images-main.json $images
+                    '''
+                }
+                archiveArtifacts artifacts: 'reports/release.json, oan-images-main.json', fingerprint: true
+                script {
+                    currentBuild.description = 'publish main ' + sh(returnStdout: true, script: 'git rev-parse --short=12 HEAD').trim() +
+                        ': pin oan-images-main.json in oan-helm'
+                }
             }
         }
 
@@ -422,7 +466,7 @@ kubectl -n ${targetEnv()} rollout status deploy/mds-ui  --timeout=10m
     post {
         failure {
             script {
-                if (mode() == 'lint') { return }
+                if (mode() in ['lint', 'publish']) { return }
                 try {
                     onServer("""
 kubectl describe node | sed -n '/Allocated resources/,/Events/p' || true
