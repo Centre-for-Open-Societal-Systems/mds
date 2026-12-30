@@ -1,0 +1,29 @@
+name: Checks
+# The tests that need no database (tests/run.sh). sql and e2e need a loaded one, so they stay a local run.
+on:
+  push:
+    branches: ["**", "!dependabot/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ui, api]
+    name: tests (${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the tests
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          # The API hook is tested in the official image the build puts it on.
+          API_IMAGE=$(sed -n "s/.*name: 'UPSTREAM_API', defaultValue: '\([^']*\)'.*/\1/p" Jenkinsfile)
+          test -n "$API_IMAGE"
+          export API_IMAGE
+          bash tests/run.sh "$SUITE"
