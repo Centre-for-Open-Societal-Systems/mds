@@ -189,7 +189,10 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 - Enrichment fields (`es_code`, `scientific_name`, `release_year`, `research_centre` and others)
   are declared in each list's schema.
 
-To remove the COSS database extension, use `deploy/sql/remove-coss-extension.sql`.
+To go back to the plain OpenG2P images, stop the API, run `deploy/sql/remove-coss-extension.sql` on the
+database, and start the plain images. Lists, places and versions stay, and the
+rules of lists whose values already carry `mds_id` or `certification_status` get those names, so they can
+still be edited. The kind of a list and the attributes of places are lost.
 
 **Environment differences to know**
 
