@@ -57,11 +57,11 @@ mds_ingress_basic_auth_user: mds
 mds_ingress_proxy_body_size: 100m   # GeoJSON boundary uploads
 
 # --- Images: official OpenG2P builds (github.com/OpenG2P/master-data-service) ---
-# Only the rolling "develop" tag is published so far. Pin a release tag once one exists.
-mds_api_image: openg2p/master-data-api:develop
-mds_ui_image: openg2p/master-data-ui:develop
-mds_seed_image: openg2p/master-data-db-seed:develop    # country-pack loader (codelists + geography)
-mds_image_pull_policy: Always       # "develop" is a moving tag; use IfNotPresent once pinned
+# Pinned to release 1.2.0 by tag and digest. Move all three together.
+mds_api_image: openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44
+mds_ui_image: openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d
+mds_seed_image: openg2p/master-data-db-seed:1.2.0@sha256:c1e34da6ad06ad4e0437c3cbff14a7ff869d4e0069b0601090431dc666d8bfb4    # country-pack loader (codelists + geography)
+mds_image_pull_policy: IfNotPresent
 mds_image_pull_secret: ""           # name of a docker-registry secret if images are private
 mds_postgres_image: postgres:16
 # MinIO no longer publishes public images (Docker Hub / quay.io pulls are denied).
