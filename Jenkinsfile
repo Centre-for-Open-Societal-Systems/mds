@@ -1,89 +1,59 @@
 // =============================================================================
-// CI/CD for the standalone MDS (OpenG2P Master Data Service).
+// CI for the MDS images (OpenG2P Master Data Service).
 //
-// Branch -> environment on the MDS-dev-staging server (single-node RKE2):
-//   develop  -> namespace "develop"  https://mds-dev.oanstaging.com      (automatic)
-//   staging  -> namespace "staging"  https://mds-staging.oanstaging.com  (automatic)
-//   develop_agristack -> no environment: builds and pushes the API and UI images for the Open Agri
-//              Stack server, which oan-helm installs. No contact with MDS-dev-staging.
-//   anything else (main, feature branches, PRs) -> lint only, nothing is built or deployed
+// develop, staging, develop_agristack -> lint, build and push the images to ECR (automatic)
+// anything else (main, feature branches, PRs) -> lint only
 //
-// A deploy:
-//   1. lints the Python/JS files and docker-compose.yml
-//   2. builds and PUSHES to Amazon ECR (<registry>/mds/<name>:<env>-<commit>-b<build>):
-//        master-data-ui       upstream UI source at UPSTREAM_UI_REF + this repo's ui/overrides (docker/ui.Dockerfile)
-//        master-data-api      official API image plus the COSS hook sitecustomize.py (docker/api.Dockerfile)
-//        master-data-db-seed  official seed image, re-published unchanged
-//      The same images are also pushed with the OAN naming that oan-helm pins
-//      (<registry>/openg2p/mds/<name>:<first 12 characters of the commit>, used with @sha256:<digest>);
-//      the references with digests are archived as oan-images.txt.
-//   3. refreshes the "ecr-pull" secret on the cluster so it can PULL from ECR
-//      (ci/ecr-pull-secret.sh; ECR tokens last 12h, so a timer refreshes it every 6h too)
-//   4. replaces the environment's Ansible tree on the server with deploy/ansible/ from this
-//      commit (ci/sync-ansible.sh: drift report, backup, then a symlink swap; each environment
-//      has its own tree ~/MDS-service/ansible-<env>, so develop never changes what staging runs)
-//   5. backs up and runs the Ansible playbooks from that tree with the ECR image references:
-//      03-deploy-mds.yml -> verify.yml, then an HTTPS smoke test
+// Nothing is deployed from here. MDS runs in Commons (namespace "commons"), and the oan-helm repository
+// deploys it from the image digests in environments/<env>/values/commons-services.yaml. To release a build,
+// copy its references from the archived oan-images.txt into that file.
+//
+// Images, pushed as <registry>/mds/<name>:<env>-<commit>-b<build> and, for oan-helm, as
+// <registry>/openg2p/mds/<name>:<first 12 characters of the commit>:
+//   master-data-ui       upstream UI source at UPSTREAM_UI_REF + this repo's ui/overrides (docker/ui.Dockerfile)
+//   master-data-api      official API image plus the COSS hook sitecustomize.py (docker/api.Dockerfile)
+//   master-data-db-seed  official seed image, re-published unchanged
 //
 // docker_proxy.py / docker_proxy.js are local-only (compose) and are not shipped.
 //
 // Jenkins setup:
 //   - Multibranch Pipeline job on this repository
-//   - Credential "mds-dev-staging-ssh" (SSH Username with private key), user "ubuntu"
 //   - AWS credential for ECR. AWS_CREDENTIALS lists the IDs to try, first found wins;
 //     each may be "Username with password" (access key id / secret access key) or
 //     "AWS Credentials". Default: aws-mds-ecr, then the shared aws-ecr-creds.
 //     Needs ecr:GetAuthorizationToken and push/pull on the repositories "mds/*".
 //     Leave AWS_CREDENTIALS empty to use the agent's own IAM role.
-//   - Linux agent with docker, aws CLI v2, ssh, tar, curl, python3 (node optional)
-//   - The server's security group must allow SSH (22) from the Jenkins agent
+//   - Linux agent with docker, aws CLI v2, python3 (node optional)
 // =============================================================================
 
 // No "def": script bindings, so they are visible inside the declarative stages.
-BRANCH_ENV = [develop: 'develop', staging: 'staging']
-// Builds and pushes images, deploys nothing (oan-helm pins and installs them).
-PUBLISH_BRANCH = 'develop_agristack'
-// Upstream OpenG2P/master-data-service release 1.2.0; the UI overrides are built on uiRef. The publish
-// branch builds on exactly these: a parameter value Jenkins stored from an earlier build cannot win.
-// The defaults of the UPSTREAM_* parameters below are the same (tests/ci/test_jenkinsfile.py).
-UPSTREAM = [
-    api:   'openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44',
-    ui:    'openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d',
-    uiRef: '139fd47bd14d0901edbde9f9d37bda4d5f4acbfe',
+BRANCH_ENV = [develop: 'develop', staging: 'staging', develop_agristack: 'agristack']
+// develop_agristack always builds on upstream release 1.2.0: a parameter value stored in Jenkins cannot win.
+AGRISTACK_UPSTREAM = [
+    UPSTREAM_API:    'openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44',
+    UPSTREAM_UI:     'openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d',
+    UPSTREAM_UI_REF: '139fd47bd14d0901edbde9f9d37bda4d5f4acbfe',
+    UPSTREAM_SEED:   'openg2p/master-data-db-seed:1.2.0@sha256:c1e34da6ad06ad4e0437c3cbff14a7ff869d4e0069b0601090431dc666d8bfb4',
 ]
+// Upstream OpenG2P/master-data-service commit of 0.0.0-develop.130 (the UI overrides are built on it).
+// Also the fallback when params.UPSTREAM_UI_REF is null: the first build after a parameter is added.
+UPSTREAM_UI_REF_DEFAULT = '8ca7f136f38ed17f124ed77d2b697c36c72d11a0'
 
-def upstreamApi() {
-    return mode() == 'publish' ? UPSTREAM.api : params.UPSTREAM_API
+def upstream(String name) {
+    return env.BRANCH_NAME == 'develop_agristack' ? AGRISTACK_UPSTREAM[name] : params[name]
 }
 
-def upstreamUi() {
-    return mode() == 'publish' ? UPSTREAM.ui : params.UPSTREAM_UI
-}
-
-// UPSTREAM.uiRef is also the fallback when the parameter is null: the first build after it is added.
 def upstreamUiRef() {
-    return mode() == 'publish' ? UPSTREAM.uiRef : (params.UPSTREAM_UI_REF ?: UPSTREAM.uiRef)
+    return upstream('UPSTREAM_UI_REF') ?: UPSTREAM_UI_REF_DEFAULT
 }
-
-HOSTS = [
-    develop: [ui: 'mds-dev.oanstaging.com', api: 'mds-api-dev.oanstaging.com'],
-    staging: [ui: 'mds-staging.oanstaging.com', api: 'mds-api-staging.oanstaging.com'],
-]
 
 def targetEnv() {
     return BRANCH_ENV[env.BRANCH_NAME]
 }
 
-def isTimer() {
-    return !currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()
-}
-
-// lint | publish (build and push only) | refresh (timer: only renew the ECR pull secret) | deploy | verify | backup | rollback
+// lint | build
 def mode() {
-    if (env.BRANCH_NAME == PUBLISH_BRANCH && !env.CHANGE_ID) { return 'publish' }    // whatever ACTION says
-    if (!targetEnv()) { return 'lint' }
-    if (isTimer())    { return 'refresh' }
-    return params.ACTION
+    return targetEnv() ? 'build' : 'lint'
 }
 
 // Binding for one AWS credential, by its kind in Jenkins.
@@ -125,11 +95,6 @@ def withAws(Closure body) {
     withCredentials([awsBinding(found[0], found[1])]) { body() }
 }
 
-def withSsh(Closure body) {
-    withCredentials([sshUserPrivateKey(credentialsId: env.SSH_CREDENTIALS,
-                                       keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) { body() }
-}
-
 // Sets env.ECR_REGISTRY from the AWS account of the credentials in use.
 def resolveRegistry() {
     if (!env.ECR_REGISTRY) {
@@ -139,110 +104,34 @@ def resolveRegistry() {
     }
 }
 
-// Runs a bash script on the server inside the Ansible venv, from the environment's own tree
-// ~/MDS-service/ansible-<env> (made by the Sync Ansible stage). Until the first deploy creates
-// it, the old shared tree ~/MDS-service/ansible is used.
-def onServer(String script) {
-    writeFile file: '.remote.sh', text: """set -euo pipefail
-source ~/.venvs/ansible/bin/activate
-T=~/MDS-service/ansible-${targetEnv()}
-if [ ! -d "\$T" ]; then
-  echo "\$T does not exist yet (the first deploy creates it): using ~/MDS-service/ansible"
-  T=~/MDS-service/ansible
-fi
-cd "\$T"
-export KUBECONFIG=~/.kube/config PATH=\$PATH:/var/lib/rancher/rke2/bin
-V="--vault-password-file \$HOME/.mds_vault_pass"
-${script}
-"""
-    withSsh {
-        sh 'ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" "bash -s" < .remote.sh'
-    }
-}
-
-// Gives the namespace a fresh ECR pull secret. The token goes over ssh stdin only.
-def refreshPullSecret(String ns) {
-    withAws {
-        resolveRegistry()
-        withSsh {
-            withEnv(["NS=${ns}"]) {
-                sh '''
-                    tr -d '\\r' < ci/ecr-pull-secret.sh \
-                      | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" 'cat > ~/.mds-ecr-pull-secret.sh && chmod 700 ~/.mds-ecr-pull-secret.sh'
-                    aws ecr get-login-password --region "$AWS_REGION" \
-                      | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" "bash ~/.mds-ecr-pull-secret.sh $ECR_REGISTRY $NS"
-                '''
-            }
-        }
-    }
-}
-
-// Waits until the API /ping and the UI /en answer through the ingress.
-// --resolve pins the names to the server IP, so the check does not depend on DNS caches.
-// The server IP is looked up from MDS_HOST each run (it changes when the EC2 instance restarts).
-def smokeTest(Map hosts) {
-    sh """
-        MDS_IP=\$(getent hosts "\$MDS_HOST" | awk '{print \$1; exit}')
-        [ -n "\$MDS_IP" ] || { echo "cannot resolve \$MDS_HOST"; exit 1; }
-        for url in https://${hosts.api}/ping https://${hosts.ui}/en; do
-          host=\$(echo "\$url" | cut -d/ -f3)
-          for i in \$(seq 1 20); do
-            code=\$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 \
-                     --resolve "\$host:443:\$MDS_IP" "\$url" || true)
-            case "\$code" in 200|302|307|308) echo "OK  \$url -> \$code"; continue 2 ;; esac
-            echo "... \$url -> \$code (attempt \$i/20)"; sleep 15
-          done
-          echo "FAIL \$url"; exit 1
-        done
-    """
-}
-
 pipeline {
     agent any
 
     options {
-        disableConcurrentBuilds()          // one 2-vCPU node, one Ansible run at a time
+        disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '30'))
         timeout(time: 90, unit: 'MINUTES')
     }
 
-    // The org repo has no Jenkins webhook, so the branches that build poll for new commits.
-    // The timer only renews the ECR pull secret (tokens expire after 12h).
+    // The org repo has no Jenkins webhook, so the build branches poll for new commits.
     triggers {
         pollSCM(env.BRANCH_NAME in ['develop', 'staging', 'develop_agristack'] ? 'H/5 * * * *' : '')
-        cron(env.BRANCH_NAME in ['develop', 'staging'] ? 'H */6 * * *' : '')
     }
 
     parameters {
-        choice(name: 'ACTION', choices: ['deploy', 'verify', 'backup', 'rollback'],
-               description: '''Only on the develop / staging branches (a push always runs "deploy").
-deploy   = lint, build + push images to ECR, sync deploy/ansible/, backup, deploy from ECR, verify, smoke test
-verify   = verify.yml + smoke test
-backup   = backup.yml (in-cluster job + pg_dump kept on the server, newest 5)
-rollback = kubectl rollout undo of mds-api and mds-ui''')
-        // Upstream OpenG2P master-data-service 1.2.0. Move these together: the UI overrides
+        // Upstream OpenG2P master-data-service 0.0.0-develop.130. Move these together: the UI overrides
         // are built on UPSTREAM_UI_REF and call the API of the same version.
-        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:1.2.0@sha256:0ac3ef12ad825f10364147174c2b40543ea1a669d3b042dccfd1337b96fbea44', trim: true,
-               description: 'deploy: official API image to re-publish in ECR')
-        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:1.2.0@sha256:01a17049fb51a8cf29f6dad302e5c69ef021dc8261950503f38668af5caea04d', trim: true,
-               description: 'deploy: official UI image of the same version (recorded as the base name only)')
-        string(name: 'UPSTREAM_UI_REF', defaultValue: '139fd47bd14d0901edbde9f9d37bda4d5f4acbfe', trim: true,
-               description: 'deploy: OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (1.2.0)')
-        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:1.2.0@sha256:c1e34da6ad06ad4e0437c3cbff14a7ff869d4e0069b0601090431dc666d8bfb4', trim: true,
-               description: 'deploy: seed (country-pack loader) image to re-publish in ECR. To seed (SEED_AFTER_DEPLOY) it must be the COSS image with the ETH-OAN pack: <registry>/eoan/openg2p-data/master-data-db-seed:<version>-develop.<build> (dist/image.json of the openg2p-data develop build)')
-        booleanParam(name: 'BACKUP_BEFORE_DEPLOY', defaultValue: true,
-                     description: 'deploy: run backup.yml first')
-        booleanParam(name: 'SYNC_ANSIBLE', defaultValue: true,
-                     description: 'deploy: replace the server tree ~/MDS-service/ansible-<env> with deploy/ansible/ of this commit (server-only files are kept; the old tree is backed up)')
-        booleanParam(name: 'SEED_AFTER_DEPLOY', defaultValue: false,
-                     description: 'deploy: run 04-seed-catalogs (COSS ETH-OAN pack from UPSTREAM_SEED; unchanged lists are skipped, changed ones become DRAFTs)')
+        string(name: 'UPSTREAM_API', defaultValue: 'openg2p/master-data-api:0.0.0-develop.130', trim: true,
+               description: 'official API image to re-publish in ECR')
+        string(name: 'UPSTREAM_UI', defaultValue: 'openg2p/master-data-ui:0.0.0-develop.130', trim: true,
+               description: 'official UI image of the same version (recorded as the base name only)')
+        string(name: 'UPSTREAM_UI_REF', defaultValue: '8ca7f136f38ed17f124ed77d2b697c36c72d11a0', trim: true,
+               description: 'OpenG2P/master-data-service commit whose master-data-ui source the overrides are built on (develop.130)')
+        string(name: 'UPSTREAM_SEED', defaultValue: 'openg2p/master-data-db-seed:0.0.0-develop.130', trim: true,
+               description: 'Seed (country-pack loader) image to re-publish in ECR')
     }
 
     environment {
-        // Route 53 name of the MDS-dev-staging server; follows the instance's public IP.
-        MDS_HOST        = 'mds-dev.oanstaging.com'
-        SSH_CREDENTIALS = 'mds-dev-staging-ssh'
-        SSH_OPTS        = '-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ServerAliveInterval=30'
         AWS_REGION      = 'ap-south-1'
         AWS_CREDENTIALS = 'aws-mds-ecr,aws-ecr-creds'
         ECR_PREFIX      = 'mds'
@@ -250,23 +139,17 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
 
     stages {
         stage('Lint') {
-            when { expression { mode() in ['lint', 'publish', 'deploy'] } }
             steps {
                 script {
-                    [upstreamApi(), upstreamUi(), params.UPSTREAM_SEED].each { img ->
+                    [upstream('UPSTREAM_API'), upstream('UPSTREAM_UI'), upstream('UPSTREAM_SEED')].each { img ->
                         if (!(img ==~ /^[A-Za-z0-9._\/:@-]+$/)) {
                             error "Invalid image reference: '${img}'"
                         }
                     }
-                    // ETH-OAN (all COSS reference data) is only in the COSS seed image; OpenG2P's
-                    // image would fail the seed job with "pack not found" after the deploy.
-                    if (mode() == 'deploy' && params.SEED_AFTER_DEPLOY && !params.UPSTREAM_SEED.contains('/eoan/openg2p-data/master-data-db-seed:')) {
-                        error "SEED_AFTER_DEPLOY loads the ETH-OAN pack, which only the COSS seed image has: set UPSTREAM_SEED to <registry>/eoan/openg2p-data/master-data-db-seed:<tag>, not '${params.UPSTREAM_SEED}'"
-                    }
                     if (!(upstreamUiRef() ==~ /^[0-9a-f]{7,40}$/)) {
                         error "UPSTREAM_UI_REF must be a commit SHA, not '${upstreamUiRef()}'"
                     }
-                    currentBuild.description = mode() == 'lint' ? 'lint only' : "${mode()} -> ${targetEnv() ?: 'images'}"
+                    currentBuild.description = mode() == 'lint' ? 'lint only' : "build -> ${targetEnv()}"
                 }
                 sh '''
                     set -e
@@ -289,21 +172,17 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
         }
 
         stage('Build & push to ECR') {
-            when { expression { mode() in ['deploy', 'publish'] } }
+            when { expression { mode() == 'build' } }
             steps {
                 script {
+                    env.IMAGE_TAG = "${targetEnv()}-${env.GIT_COMMIT.take(8)}-b${env.BUILD_NUMBER}"
                     env.OAN_TAG = env.GIT_COMMIT.take(12)
-                    if (mode() == 'publish') {
-                        currentBuild.description = "images ${env.OAN_TAG}"
-                    } else {
-                        env.IMAGE_TAG = "${targetEnv()}-${env.GIT_COMMIT.take(8)}-b${env.BUILD_NUMBER}"
-                        currentBuild.description = "deploy -> ${targetEnv()} (${env.IMAGE_TAG})"
-                    }
+                    currentBuild.description = "build -> ${targetEnv()} (${env.IMAGE_TAG})"
                 }
                 withAws {
                     script { resolveRegistry() }
-                    withEnv(["TARGET=${targetEnv() ?: ''}", "UPSTREAM_API=${upstreamApi()}",
-                             "UPSTREAM_UI=${upstreamUi()}", "UPSTREAM_SEED=${params.UPSTREAM_SEED}",
+                    withEnv(["TARGET=${targetEnv()}", "UPSTREAM_API=${upstream('UPSTREAM_API')}",
+                             "UPSTREAM_UI=${upstream('UPSTREAM_UI')}", "UPSTREAM_SEED=${upstream('UPSTREAM_SEED')}",
                              "UPSTREAM_UI_REF=${upstreamUiRef()}", "OAN_PREFIX=openg2p/mds"]) {
                         sh '''
                             set -eu
@@ -313,17 +192,8 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                             aws ecr get-login-password --region "$AWS_REGION" \
                               | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
-                            # TARGET is empty on the publish branch: only the API and UI images, only under
-                            # the name oan-helm pins.
-                            names="master-data-api master-data-ui"
-                            prefixes="$OAN_PREFIX"
-                            if [ -n "$TARGET" ]; then
-                              names="$names master-data-db-seed"
-                              prefixes="$ECR_PREFIX $OAN_PREFIX"
-                            fi
-                            for name in $names; do
-                              for prefix in $prefixes; do
-                                repo="$prefix/$name"
+                            for name in master-data-api master-data-ui master-data-db-seed; do
+                              for repo in "$ECR_PREFIX/$name" "$OAN_PREFIX/$name"; do
                                 if ! aws ecr describe-repositories --region "$AWS_REGION" \
                                        --repository-names "$repo" >/dev/null 2>&1; then
                                   aws ecr create-repository --region "$AWS_REGION" --repository-name "$repo" \
@@ -340,23 +210,23 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                             build() {
                               ref="$ECR_REGISTRY/$ECR_PREFIX/$1"
                               oan="$ECR_REGISTRY/$OAN_PREFIX/$1"
-                              images="$oan:$OAN_TAG"
-                              if [ -n "$TARGET" ]; then images="$ref:$IMAGE_TAG $ref:$TARGET-latest $images"; fi
                               docker build --pull -f "$2" --build-arg BASE_IMAGE="$3" \
                                 --build-arg BASE_IMAGE_VERSION="$UPSTREAM_UI_REF" \
                                 --label org.opencontainers.image.source="$GIT_URL" \
                                 --label org.opencontainers.image.revision="$GIT_COMMIT" \
                                 --label org.opencontainers.image.base.name="$3" \
-                                $(printf -- '-t %s ' $images) .
-                              for image in $images; do docker push "$image"; done
+                                -t "$ref:$IMAGE_TAG" -t "$ref:$TARGET-latest" -t "$oan:$OAN_TAG" .
+                              docker push "$ref:$IMAGE_TAG"
+                              docker push "$ref:$TARGET-latest"
+                              docker push "$oan:$OAN_TAG"
                               digest=$(aws ecr describe-images --region "$AWS_REGION" --repository-name "$OAN_PREFIX/$1" \
                                          --image-ids imageTag="$OAN_TAG" --query 'imageDetails[0].imageDigest' --output text)
                               echo "$oan:$OAN_TAG@$digest" | tee -a oan-images.txt
-                              docker rmi $images >/dev/null || true
+                              docker rmi "$ref:$IMAGE_TAG" "$ref:$TARGET-latest" "$oan:$OAN_TAG" >/dev/null || true
                             }
                             build master-data-api     docker/api.Dockerfile    "$UPSTREAM_API"
                             build master-data-ui      docker/ui.Dockerfile     "$UPSTREAM_UI"
-                            if [ -n "$TARGET" ]; then build master-data-db-seed docker/mirror.Dockerfile "$UPSTREAM_SEED"; fi
+                            build master-data-db-seed docker/mirror.Dockerfile "$UPSTREAM_SEED"
 
                             docker logout "$ECR_REGISTRY" >/dev/null
                             rm -rf "$DOCKER_CONFIG"
@@ -366,110 +236,11 @@ rollback = kubectl rollout undo of mds-api and mds-ui''')
                 archiveArtifacts artifacts: 'oan-images.txt', fingerprint: true
             }
         }
-
-        stage('Refresh ECR pull secret') {
-            when { expression { mode() in ['deploy', 'rollback', 'refresh'] } }
-            steps {
-                refreshPullSecret(targetEnv())
-            }
-        }
-
-        // The playbooks, templates and hooks run from the server's copy of deploy/ansible/, so
-        // this comes before Backup (backup.yml runs from it too) and Deploy.
-        // ci/sync-ansible.sh prints what changes, backs up the current tree to
-        // ~/MDS-service-backups, carries the server-only files over (vault.yml files,
-        // inventory/hosts.ini, .vault_pass, artifacts/, collections/) and swaps the new tree in.
-        stage('Sync Ansible') {
-            when { expression { mode() == 'deploy' && params.SYNC_ANSIBLE != false } }
-            steps {
-                withSsh {
-                    withEnv(["TARGET=${targetEnv()}"]) {
-                        sh '''
-                            tr -d '\\r' < ci/sync-ansible.sh \
-                              | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" 'cat > ~/.mds-sync-ansible.sh && chmod 700 ~/.mds-sync-ansible.sh'
-                            tar -C deploy -czf - \
-                                --exclude='ansible/environments/*/vault.yml' \
-                                --exclude='ansible/inventory/group_vars/all/vault.yml' \
-                                --exclude='ansible/inventory/hosts.ini' \
-                                --exclude='ansible/.vault_pass' \
-                                --exclude='ansible/artifacts' \
-                                --exclude='ansible/collections' \
-                                ansible \
-                              | ssh -i "$SSH_KEY" $SSH_OPTS "$SSH_USER@$MDS_HOST" "bash ~/.mds-sync-ansible.sh $TARGET"
-                        '''
-                    }
-                }
-            }
-        }
-
-        stage('Backup') {
-            when { expression { mode() == 'backup' || (mode() == 'deploy' && params.BACKUP_BEFORE_DEPLOY) } }
-            steps {
-                onServer("""
-ansible-playbook playbooks/backup.yml -e mds_env=${targetEnv()} \$V
-ls -1t artifacts/backups/${targetEnv()}/*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
-""")
-            }
-        }
-
-        stage('Deploy') {
-            when { expression { mode() == 'deploy' } }
-            steps {
-                script {
-                    def repo = "${env.ECR_REGISTRY}/${env.ECR_PREFIX}"
-                    def images = " -e mds_api_image=${repo}/master-data-api:${env.IMAGE_TAG}" +
-                                 " -e mds_ui_image=${repo}/master-data-ui:${env.IMAGE_TAG}" +
-                                 " -e mds_seed_image=${repo}/master-data-db-seed:${env.IMAGE_TAG}" +
-                                 " -e mds_image_pull_policy=IfNotPresent"    // tags are unique per build
-                    onServer("ansible-playbook playbooks/03-deploy-mds.yml -e mds_env=${targetEnv()}${images} \$V")
-                    if (params.SEED_AFTER_DEPLOY) {
-                        onServer("ansible-playbook playbooks/04-seed-catalogs.yml -e mds_env=${targetEnv()}${images} \$V")
-                    }
-                }
-            }
-        }
-
-        stage('Rollback') {
-            when { expression { mode() == 'rollback' } }
-            steps {
-                onServer("""
-kubectl -n ${targetEnv()} rollout undo deploy/mds-api
-kubectl -n ${targetEnv()} rollout undo deploy/mds-ui
-kubectl -n ${targetEnv()} rollout status deploy/mds-api --timeout=10m
-kubectl -n ${targetEnv()} rollout status deploy/mds-ui  --timeout=10m
-""")
-                echo "Rolled back ${targetEnv()} to the previous ECR image. The next deploy rolls forward again " +
-                     "unless the change is reverted in git. If a DB migration ran, restore the pre-deploy dump (RUNBOOK 13.3)."
-            }
-        }
-
-        stage('Verify') {
-            when { expression { mode() in ['deploy', 'verify', 'rollback'] } }
-            steps {
-                onServer("ansible-playbook playbooks/verify.yml -e mds_env=${targetEnv()} -e verify_external=false \$V")
-                smokeTest(HOSTS[targetEnv()])
-            }
-        }
     }
 
     post {
-        failure {
-            script {
-                if (mode() in ['lint', 'publish']) { return }
-                try {
-                    onServer("""
-kubectl describe node | sed -n '/Allocated resources/,/Events/p' || true
-kubectl -n ${targetEnv()} get pods -o wide || true
-kubectl -n ${targetEnv()} get events --sort-by=.lastTimestamp | tail -n 25 || true
-kubectl -n ${targetEnv()} logs deploy/mds-ui -c ui --tail=40 || true
-""")
-                } catch (err) {
-                    echo "Diagnostics failed: ${err}"
-                }
-            }
-        }
         always {
-            sh 'rm -rf .remote.sh .docker-ecr'
+            sh 'rm -rf .docker-ecr'
         }
     }
 }

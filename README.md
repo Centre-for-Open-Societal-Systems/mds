@@ -279,10 +279,9 @@ Requested protection for `develop` and `staging` (set by an organisation admin):
 **This repository**
 
 - Jenkins job: MDS » mds
-- `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
-- `staging`: builds and deploys to namespace `staging` (mds-staging)
-- `develop_agristack`: builds the API and UI images on the upstream release written in the `Jenkinsfile` (build parameters are ignored) and pushes them as `openg2p/mds/<name>:<commit>`; no deployment
-- Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)
+- `develop`, `staging`: build and push the images to ECR; nothing is deployed from this repository
+- `develop_agristack`: the same, on the upstream release written in the `Jenkinsfile` (build parameters are ignored)
+- Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins these by digest and deploys them)
 
 ### Promote button
 
