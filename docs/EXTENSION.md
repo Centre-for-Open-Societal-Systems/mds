@@ -206,6 +206,8 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 | `tests/run.sh sql` | `tests/sql/test_hook_triggers.sh`: installs the hook's `mds_id` and certification triggers on a throwaway copy of the local database and checks them (JSON-null save, new value, next version, catalogue vs lookup) | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |
 
+GitHub runs `ui` and `api` on every push and pull request (`.github/workflows/checks.yml`).
+
 Run `ui` and `api` before every merge that touches `ui/overrides/` or `sitecustomize.py`, and `api`
 again after changing the API image tag. Run `sql` and `e2e` after changing the triggers in `sitecustomize.py`.
 
