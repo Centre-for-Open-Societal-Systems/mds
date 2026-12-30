@@ -266,6 +266,7 @@ Under **Geography → Boundaries**:
 | `develop` | Integration branch. Every change is a pull request into `develop`. | New Dev |
 | `staging` | What runs on staging. Changes only through a promotion pull request. | staging |
 | `main` | Released code; release tags are cut here. | (release) |
+| `develop_agristack` | Our Master Data on OpenG2P release 1.2.0 for the Open Agri Stack server. | Nothing. It only pushes images; oan-helm pins and installs them |
 
 1. Branch from `develop` (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and open the pull request against `develop`. Merge once the checks are green and the change is reviewed.
 2. The merge builds and delivers to New Dev automatically.
@@ -280,6 +281,7 @@ Requested protection for `develop` and `staging` (set by an organisation admin):
 - Jenkins job: MDS » mds
 - `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
 - `staging`: builds and deploys to namespace `staging` (mds-staging)
+- `develop_agristack`: builds the API and UI images on the upstream release written in the `Jenkinsfile` (build parameters are ignored) and pushes them as `openg2p/mds/<name>:<commit>`; no deployment
 - Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)
 
 ### Promote button
