@@ -86,13 +86,30 @@ On-screen text uses the British spelling **Catalogue** (as the core UI does and 
 
 ## 4. CSV import rules
 
-The dialog checks the file in the browser (`planCsvImport` in
+The dialog checks the file in the browser (`planCsvImport` and `reviewCsvImport` in
 `ui/overrides/src/features/attributes/csvImport.ts`) and sends the rows to the open draft with
 `upsert_draft_values`, 50 rows per call.
 
+- **Template.** "Download a template" gives the header row this list imports as it is: `code`,
+  `display`, `parent_code` (hierarchical lists), `sort_order`, then the list's fields
+  (`certification_status` for a catalog).
+- **Every row is checked before anything is sent**, as soon as a file is picked or text pasted. The
+  dialog shows how many rows are ready and lists each row with a problem by its line in the file:
+  empty code, empty label (when the CSV has a label column), the same code twice in the file, more
+  cells than columns, and each field against the list's schema with the same check as the entry
+  dialog (`checkEntryAttributes`: required, type, allowed values, minimum and maximum, length). The
+  list can be downloaded as a CSV (`line,code,problem`).
+- **Only the rows with no problem are imported**; the rest are skipped, not the whole file. If the
+  server refuses a batch, its rows are sent one by one, so only the refused rows are left out, each
+  with the server's reason (`explainSaveError`), e.g. a code not in a referenced list.
+- **After the import** the dialog shows how many entries were imported and lists every row that was
+  not, with a download of that list. Importing the fixed file again updates the entries already
+  imported; it does not add them twice.
+
 - **Header row required.** Standard columns are matched ignoring case and punctuation:
   - code: `value_code`, `code`, `id` or `key` (**required**);
-  - name: `display`, `label`, `name` or `title` (defaults to the code);
+  - name: `display`, `label`, `name` or `title` (without such a column, the code is the label;
+    with one, an empty cell is a problem);
   - parent: `parent_code`, `parent` or `parent_id`;
   - order: `sort_order`, `sort` or `order` (defaults to the row number).
 - Every other column is a **field column**. `mds_id` columns are ignored (the database assigns it).
@@ -107,12 +124,15 @@ The dialog checks the file in the browser (`planCsvImport` in
   imported. A catalog also gets `certification_status`.
 - **Catalogs:** a row without a certification status is `UNCERTIFIED`. Any letter case is accepted
   (`certified` → `CERTIFIED`).
-- Integer, number and boolean fields are converted using the schema (`true`/`1` is true).
+- Integer, number and boolean fields are converted using the schema (`true`/`yes`/`1` and
+  `false`/`no`/`0`, any case). A cell that is not of the field's type is reported, not saved.
 - **Imported fields replace the entry's fields.** Always import the full set of fields.
-- Every imported row is `ACTIVE`. Rows with an empty code and blank lines are skipped.
+- Every imported row is `ACTIVE`. Blank lines are skipped.
 - One row per line: a cell cannot contain a line break.
-- Both `"` and `'` are quote characters. A lone apostrophe (`farmer's`) opens a quote and breaks
-  the row. Write such cells as `"farmer''s"`.
+- Both `"` and `'` are quote characters, and only the one that opened a quote closes it, so
+  `"farmer's choice"` is one cell. A lone apostrophe in an unquoted cell (`farmer's`) still opens
+  a quote: the row then has the wrong number of cells and is reported. Put such cells in double
+  quotes (spreadsheet programs do when the cell has a comma).
 
 ## 5. How the UI calls the API
 
@@ -215,7 +235,7 @@ again after changing the API image tag. Run `sql` and `e2e` after changing the t
 
 - The hook patches upstream internals by name. An upstream refactor can switch a feature off.
   Watch the start-up log lines (section 6) and run `tests/run.sh api` against the new image.
-- CSV import: no multi-line cells, a lone apostrophe breaks a row, and the import replaces each
+- CSV import: no multi-line cells, a lone apostrophe in an unquoted cell breaks a row (it is reported), and the import replaces each
   value's attributes.
 - Integrations is a UI prototype with no backend.
 - Fixed: the `mds_id` trigger used to turn an entry saved with no fields (`attributes` = JSON
