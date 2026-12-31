@@ -18,10 +18,16 @@ test("parseCSVLine reads a doubled quote as one literal quote", () => {
 });
 
 test("parseCSVLine: a lone apostrophe opens a quote (known limitation)", () => {
-    // "farmer's" swallows the following comma, so the row loses a column.
-    // Quote such cells with double quotes and double the apostrophe: "farmer''s".
+    // Unquoted, "farmer's" swallows the following comma, so the row loses a column
+    // (the import reports such a row). Put the cell in double quotes: "farmer's choice".
     assert.deepEqual(parseCSVLine("X,farmer's choice,1"), ["X", "farmers choice,1"]);
-    assert.deepEqual(parseCSVLine(`X,"farmer''s choice",1`), ["X", "farmer's choice", "1"]);
+    assert.deepEqual(parseCSVLine(`X,'farmer''s choice',1`), ["X", "farmer's choice", "1"]);
+});
+
+test("parseCSVLine: only the quote that opened a cell closes it", () => {
+    assert.deepEqual(parseCSVLine(`X,"farmer's choice",1`), ["X", "farmer's choice", "1"]);
+    assert.deepEqual(parseCSVLine(`A,"ATI's sheet gives 30 Feb, stored as 28 Feb.",2`), ["A", "ATI's sheet gives 30 Feb, stored as 28 Feb.", "2"]);
+    assert.deepEqual(parseCSVLine(`A,'say "hi", then go',2`), ["A", 'say "hi", then go', "2"]);
 });
 
 test("code and display columns map to value_code and display", () => {
