@@ -125,12 +125,12 @@ How it works: `mock_iam.js` (UI sidecar) is an OIDC bridge (authorization code +
 
 | Component | Image | Notes |
 |---|---|---|
-| `mds-api` (1 replica) | `openg2p/master-data-api:develop` | FastAPI; runs the DB migration on start |
-| `mds-ui` (1 replica) | `openg2p/master-data-ui:develop` + `node:20-alpine` mock-IAM sidecar | Keycloak login (sidecar = OIDC bridge) |
+| `mds-api` (1 replica) | `openg2p/master-data-api:1.2.0` | FastAPI; runs the DB migration on start |
+| `mds-ui` (1 replica) | `openg2p/master-data-ui:1.2.0` + `node:20-alpine` mock-IAM sidecar | Keycloak login (sidecar = OIDC bridge) |
 | `mds-postgres` | `postgres:16` | DB `master_data` |
 | `mds-minio` | `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` | bucket `openg2p-geo` (GeoJSON boundaries) |
 | `mds-minio-init` (Job) | `pgsty/mc:RELEASE.2026-09-16T00-00-00Z` | creates the bucket |
-| `mds-seed` (Job) | `openg2p/master-data-db-seed:develop` | official ETH country pack |
+| `mds-seed` (Job) | `openg2p/master-data-db-seed:1.2.0` | official ETH country pack |
 | `mds-backup` (CronJob) | postgres + mc | develop 00:30 UTC (keep 3 days), staging 01:00 UTC (keep 7 days) |
 
 ### Data loaded (both environments, all published as version 1)
@@ -169,7 +169,7 @@ ansible-playbook playbooks/verify.yml          -e mds_env=develop -e verify_exte
 
 1. Load the source into a scratch database: apply `oan_catalog_master_data_management/scripts/migrations/*.sql` in order, then `seed_db_sql/import_catalog_related.sql`, `import_crop_catalog.sql`, `import_seed_data.sql`, `import_seed_variety.sql`, `import_livestock_data.sql`.
 2. Convert: `psql -d <scratch> -tA -F $'\t' -f ansible/files/catalog-scripts/agri_catalogs_to_pack.sql > lists.tsv`, then `python3 ansible/files/catalog-scripts/write_agri_pack.py lists.tsv ~/agri-pack`.
-3. Load with the official loader in a pod labelled `app.kubernetes.io/name: mds-seed` (the NetworkPolicy only lets that label reach PostgreSQL), image `openg2p/master-data-db-seed:develop`, PG env from the `mds-postgres` secret:
+3. Load with the official loader in a pod labelled `app.kubernetes.io/name: mds-seed` (the NetworkPolicy only lets that label reach PostgreSQL), image `openg2p/master-data-db-seed:1.2.0`, PG env from the `mds-postgres` secret:
    `python /seed/load_geo_pack.py --pack /tmp/agri-pack --load codelists --domains crops,livestock,seeds --actor oan-catalogue-import`
 4. Re-running is safe: unchanged lists are skipped; changed lists become a DRAFT to approve in the UI. Drop the scratch database afterwards.
 
