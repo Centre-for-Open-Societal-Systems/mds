@@ -264,20 +264,33 @@ Under **Geography → Boundaries**:
 | Branch | Purpose | Deploys to |
 | --- | --- | --- |
 | `develop` | Integration branch. Every change is a pull request into `develop`. | New Dev |
-| `staging` | What runs on staging. Changes only through a promotion pull request. | staging |
+| `staging` | What runs on staging. Changes only through the promote button. | staging |
 | `main` | Released code; release tags are cut here. | (release) |
 
 1. Branch from `develop` (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and open the pull request against `develop`. Merge once the checks are green and the change is reviewed.
 2. The merge builds and delivers to New Dev automatically.
-3. **Promotion:** a maintainer opens one pull request `develop` → `staging` and merges it with a merge commit (no squash or rebase, so `staging` keeps the commits New Dev ran). The push to `staging` builds and delivers to staging. (This job also polls for new commits every 5 minutes and re-runs every 6 hours to renew the ECR pull secret.)
+3. **Promotion:** a maintainer runs **Promote branch** in Actions with `develop to staging` ([promote button](#promote-button)), so `staging` gets exactly the commits New Dev ran. The move of `staging` builds and delivers to staging. (This job also polls for new commits every 5 minutes and re-runs every 6 hours to renew the ECR pull secret.)
 4. Never commit to `staging` directly. A fix goes into `develop` first and is promoted.
-5. Release: pull request `staging` → `main` after staging sign-off, then tag.
+5. Release: **Promote branch** with `staging to main` after staging sign-off, then tag.
 
-Requested protection for `develop` and `staging` (set by an organisation admin): pull request required, checks green, no force push, no deletion. The default branch should be `develop`.
+Requested protection (set by an organisation admin): on `develop` pull request required, checks green, no force push, no deletion; on `staging` and `main` the commit status `promotion` from GitHub Actions required, no force push and no deletion, but no required pull request, because the promote button moves them directly. The default branch should be `develop`.
 
 **This repository**
 
 - Jenkins job: MDS » mds
-- `develop`: builds and deploys to the MDS server namespace `develop` (mds-dev); the images are also pushed as `openg2p/mds/<name>:<commit>` for oan-helm
-- `staging`: builds and deploys to namespace `staging` (mds-staging)
-- Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins by digest)
+- `develop`, `staging`: build and push the images to ECR; nothing is deployed from this repository
+- Versions: `mds/<name>:<env>-<commit>-b<build>` plus `openg2p/mds/<name>:<12-character commit>` (oan-helm pins these by digest and deploys them)
+
+### Promote button
+
+In Actions, run **Promote branch** and pick `develop to staging` or `staging to main`. It moves the target branch to the
+newest commit of the source branch, without a pull request or a merge commit. It never forces.
+
+- It refuses when a check of that commit is missing, running or red, and names it.
+- It refuses when the target branch has commits that the source branch lacks, and lists them. Merge the target branch
+  back into the source branch first, with a merge commit.
+- With nothing to promote it says so and ends green.
+- The move starts no GitHub workflow that runs on a push. The checks of the commit are the ones it already has.
+- When all checks are green, and right before the move, it sets the commit status `promotion` on that commit. A rule on
+  `staging` and `main` can require this status from GitHub Actions, and forbid force pushes and deletion.
+- GitHub shows the button only when `promote.yml` is on the default branch.

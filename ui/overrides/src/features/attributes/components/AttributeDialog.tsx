@@ -12,6 +12,7 @@ import { ErrorBox, Field, Modal, inputClass, textareaClass } from "@/features/ca
 import { resolveTableType } from "@/features/catalogue/classification";
 import { groupOptions } from "@/features/catalogue/groups";
 import { useCatalogueLists } from "../hooks";
+import { codeFromLabel, newListCode, newListProblems } from "../listCreate";
 import type { ListAndDraftResponse, ListSummary } from "@/features/catalogue/types";
 
 type AttributeDialogProps = {
@@ -44,12 +45,7 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
     const handleDisplayChange = (val: string) => {
         setDisplay(val);
         if (mode === "add" && !codeUserEdited) {
-            const auto = val
-                .trim()
-                .toUpperCase()
-                .replace(/[^A-Z0-9]+/g, "_")
-                .replace(/^_+|_+$/g, "");
-            setCode(auto);
+            setCode(codeFromLabel(val));
         }
     };
     const [publication, setPublication] = useState<PublicationValue>({
@@ -63,21 +59,25 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
     const groups = useMemo(() => groupOptions(allLists), [allLists]);
     const [changeNote, setChangeNote] = useState("");
     const [error, setError] = useState("");
+    const [labelError, setLabelError] = useState("");
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
     const handleSubmit = async () => {
-        let finalCode = code.trim();
-        if (!finalCode && display.trim()) {
-            finalCode = display.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-        }
-        if (!finalCode && mode === "add") {
-            finalCode = `CAT_${Date.now().toString(36).toUpperCase()}`;
+        // A new list needs a Label; its Code is the typed one or derived from the Label. No code is
+        // invented any more: a nameless "CAT_..." draft is not something anyone can find or finish.
+        const finalCode = newListCode(display, code);
+        if (mode === "add") {
+            const problems = newListProblems(display, code);
+            setLabelError(problems.label ? t("value_display_required") : "");
+            setError(problems.code ? t("attr_code_required") : "");
+            if (problems.label || problems.code) return;
         }
         if (!finalCode) {
             setError(t("attr_code_required"));
             return;
         }
+        setLabelError("");
         setError("");
         setSaveError(null);
         setSaving(true);
@@ -193,11 +193,17 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
                     <input
                         type="text"
                         value={display}
-                        onChange={(e) => handleDisplayChange(e.target.value)}
+                        onChange={(e) => {
+                            handleDisplayChange(e.target.value);
+                            if (labelError && e.target.value.trim()) setLabelError("");
+                            if (error && newListCode(e.target.value, codeUserEdited ? code : "")) setError("");
+                        }}
                         autoFocus={mode === "add"}
                         className={inputClass}
                         placeholder="e.g. Crop Variety"
+                        aria-invalid={labelError ? true : undefined}
                     />
+                    {labelError && <p className="text-[14px] text-red-500">{labelError}</p>}
                 </Field>
                 <Field label={t("attribute_code")} required hint={mode === "add" ? "Auto-generated from display name, or customize" : undefined}>
                     <input
@@ -206,6 +212,7 @@ export default function AttributeDialog({ open, mode, attribute, onClose, onSucc
                         onChange={(e) => {
                             setCode(e.target.value);
                             setCodeUserEdited(true);
+                            if (error && e.target.value.trim()) setError("");
                         }}
                         className={inputClass}
                         placeholder={t("attr_code_placeholder")}

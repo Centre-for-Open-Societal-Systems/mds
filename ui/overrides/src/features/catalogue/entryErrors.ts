@@ -241,3 +241,15 @@ export function duplicateCodeMessage(code: string, existing: { display?: string 
     const what = existing.status === "RETIRED" ? "Use a different code, or make that entry active again" : "Use a different code, or edit that entry instead";
     return `Code ${code} is already used by ${who}${inactive}. ${what}.`;
 }
+
+/**
+ * Label and Code problems of a new entry, for the "Please fix before saving" list (G2R-812).
+ * They are also shown under their fields, but those sit at the top of a long dialog and are out of
+ * view when the person presses Save at the bottom; the list next to Save must name them too.
+ */
+export function ownFieldProblems(labelMissing: boolean, codeMissing: boolean): FieldProblem[] {
+    const out: FieldProblem[] = [];
+    if (labelMissing) out.push({ field: "display", label: OWN_LABELS.display, message: "is required" });
+    if (codeMissing) out.push({ field: "value_code", label: OWN_LABELS.value_code, message: "is required" });
+    return out;
+}

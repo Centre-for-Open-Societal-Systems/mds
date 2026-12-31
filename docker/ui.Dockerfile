@@ -28,6 +28,9 @@ COPY ui/overrides/ ./
 RUN rm -f .gitkeep
 COPY docker/self-host-fonts.mjs /tmp/
 RUN node /tmp/self-host-fonts.mjs
+# ATI colours over upstream's (see docker/ati-theme.mjs).
+COPY docker/ati-theme.mjs /tmp/
+RUN node /tmp/ati-theme.mjs
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 

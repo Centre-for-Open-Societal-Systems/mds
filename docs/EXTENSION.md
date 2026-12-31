@@ -70,8 +70,10 @@ On-screen text uses the British spelling **Catalogue** (as the core UI does and 
 
 | Screen (URL) | Component | What the extension adds |
 |---|---|---|
-| Sidebar | `components/Sidebar.tsx` | Home, **All Catalogs** (`/datasets?type=catalog`), **All Lookups** (`/datasets?type=lookup`), Geography, Integrations, Activity. On a list page the highlighted item follows the list's Table Type (the page adds `?type=` to the address) |
-| Home (`/`) | `features/home/components/CatalogueOverview.tsx` | Catalogue counts and search go to All Catalogues |
+| Sidebar | `components/Sidebar.tsx` | Home, **All Catalogs** (`/datasets?type=catalog`), **All Lookups** (`/datasets?type=lookup`), Geography, **Pending Work** (`/pending-work`), Integrations, Activity. ARTI logo (`public/arti-logo.png`), ATI Green sidebar with the active item in ATI Yellow. On a list page the highlighted item follows the list's Table Type (the page adds `?type=` to the address) |
+| Home (`/`) | `features/home/components/CatalogueOverview.tsx` | Cards for Catalogues, Geography and Pending work; search goes to All Catalogues; Catalogues by group; Pending work; Recent activity |
+| Pending Work (`/pending-work`) | `app/[locale]/pending-work/page.tsx` | The Home page's Pending work list on its own page: drafts and versions awaiting approval |
+| ATI colours | `docker/ati-theme.mjs` (run by `docker/ui.Dockerfile`) | At build time, upstream's brand colours become the ATI palette; the build fails if upstream stops using them |
 | All Catalogs / All Lookups (`/datasets?type=…`) | `features/attributes/components/AttributeListExplorer.tsx` | Lists filtered by type; theme filter, search, page size; top-only pagination; only never-published lists can be deleted |
 | List page (`/datasets/<LIST>`) | `AttributeDetail.tsx` | Version selector, draft lifecycle, values, schema editor ("Add Fields & Rules"), history, diff. **Data Source** label (`features/catalogue/dataSource.ts`). Back link returns to the list's own type. A list that was never published and has no open draft (its first draft was discarded or rejected) shows **"never been published"** with **Start a draft** and **Delete** instead of an error. Creating a list makes the empty container at once; only its versions need approval |
 | Values table | `AttributeValuesView.tsx` | Same layout for every list: No., ID (`mds_id`), Code, Name, **one column per schema field** (none for a list without fields, never a generic "Fields" column, and fields not in the schema are not columns), Sort Order, **Certification** (catalogs only, any letter case), Status. "ES code" header on the crop list; search across code, name and attributes; retire values in the draft |
@@ -84,13 +86,30 @@ On-screen text uses the British spelling **Catalogue** (as the core UI does and 
 
 ## 4. CSV import rules
 
-The dialog checks the file in the browser (`planCsvImport` in
+The dialog checks the file in the browser (`planCsvImport` and `reviewCsvImport` in
 `ui/overrides/src/features/attributes/csvImport.ts`) and sends the rows to the open draft with
 `upsert_draft_values`, 50 rows per call.
 
+- **Template.** "Download a template" gives the header row this list imports as it is: `code`,
+  `display`, `parent_code` (hierarchical lists), `sort_order`, then the list's fields
+  (`certification_status` for a catalog).
+- **Every row is checked before anything is sent**, as soon as a file is picked or text pasted. The
+  dialog shows how many rows are ready and lists each row with a problem by its line in the file:
+  empty code, empty label (when the CSV has a label column), the same code twice in the file, more
+  cells than columns, and each field against the list's schema with the same check as the entry
+  dialog (`checkEntryAttributes`: required, type, allowed values, minimum and maximum, length). The
+  list can be downloaded as a CSV (`line,code,problem`).
+- **Only the rows with no problem are imported**; the rest are skipped, not the whole file. If the
+  server refuses a batch, its rows are sent one by one, so only the refused rows are left out, each
+  with the server's reason (`explainSaveError`), e.g. a code not in a referenced list.
+- **After the import** the dialog shows how many entries were imported and lists every row that was
+  not, with a download of that list. Importing the fixed file again updates the entries already
+  imported; it does not add them twice.
+
 - **Header row required.** Standard columns are matched ignoring case and punctuation:
   - code: `value_code`, `code`, `id` or `key` (**required**);
-  - name: `display`, `label`, `name` or `title` (defaults to the code);
+  - name: `display`, `label`, `name` or `title` (without such a column, the code is the label;
+    with one, an empty cell is a problem);
   - parent: `parent_code`, `parent` or `parent_id`;
   - order: `sort_order`, `sort` or `order` (defaults to the row number).
 - Every other column is a **field column**. `mds_id` columns are ignored (the database assigns it).
@@ -105,12 +124,15 @@ The dialog checks the file in the browser (`planCsvImport` in
   imported. A catalog also gets `certification_status`.
 - **Catalogs:** a row without a certification status is `UNCERTIFIED`. Any letter case is accepted
   (`certified` → `CERTIFIED`).
-- Integer, number and boolean fields are converted using the schema (`true`/`1` is true).
+- Integer, number and boolean fields are converted using the schema (`true`/`yes`/`1` and
+  `false`/`no`/`0`, any case). A cell that is not of the field's type is reported, not saved.
 - **Imported fields replace the entry's fields.** Always import the full set of fields.
-- Every imported row is `ACTIVE`. Rows with an empty code and blank lines are skipped.
+- Every imported row is `ACTIVE`. Blank lines are skipped.
 - One row per line: a cell cannot contain a line break.
-- Both `"` and `'` are quote characters. A lone apostrophe (`farmer's`) opens a quote and breaks
-  the row. Write such cells as `"farmer''s"`.
+- Both `"` and `'` are quote characters, and only the one that opened a quote closes it, so
+  `"farmer's choice"` is one cell. A lone apostrophe in an unquoted cell (`farmer's`) still opens
+  a quote: the row then has the wrong number of cells and is reported. Put such cells in double
+  quotes (spreadsheet programs do when the cell has a comma).
 
 ## 5. How the UI calls the API
 
@@ -155,7 +177,7 @@ The API still runs.
 | Settings | Registers master-data `Settings` before `iam_core` is imported. Without it, `iam_core` used Redis on localhost and every logged-in call returned 500 (PR #22). Copies `MASTER_DATA_API_DB_*` env vars to `COMMON_DB_*` |
 | Auth (only `MDS_STANDALONE_AUTH=true`) | `MDS_AUTH_MODE=standalone`: fixed admin principal with every permission; approve and reject run as `standalone-checker` so maker-checker works with one login; optional password via `MDS_LOGIN_PASSWORD`. `MDS_AUTH_MODE=keycloak`: verifies the Keycloak JWT and maps client roles to permissions (`MDS_ROLE_PERMISSIONS`). On the Helm servers this flag is off and the normal OpenG2P IAM is used |
 | Validation | Before the JSON-schema check, drops `mds_id` and `certification_status` when the schema does not declare them, drops `null` for optional fields, and compares `certification_status` with the enum without letter case (`Certified` passes a `CERTIFIED` schema). Stored attributes are unchanged |
-| Database | Adds `g2p_attributes.table_type`, `g2p_geo_version_units.attributes` and `g2p_geo_level_values.attributes` (at migration and on first use) and installs its own trigger `trg_g2p_coss_geo_level_value_attributes` so published geo versions carry `attributes`. **No core function or statement is replaced**: the extension only appends its statements (tested by `test_no_core_statement_is_changed_or_replaced`) |
+| Database | Adds `g2p_attributes.table_type`, `g2p_geo_version_units.attributes` and `g2p_geo_level_values.attributes` (at migration and on first use; each column is added only after the migration has created its table, so a fresh, empty database migrates in one run) and installs its own trigger `trg_g2p_coss_geo_level_value_attributes` so published geo versions carry `attributes`. **No core function or statement is replaced**: the extension only appends its statements (tested by `test_no_core_statement_is_changed_or_replaced`) |
 | Schemas | `table_type` on `ListSummary`, `CreateListPayload`, `UpdateListPayload`; `attributes` on `GeoUnit`, `DraftUnitInput`; `create_only` on `DraftValueInput` |
 | List service | `get_lists`, `_summary`: fill `table_type`. `create_list`: store it. `update_list`: store it only when sent; a type-only change is written directly and logged as `list.updated`. `get_list`: plain passthrough |
 | New entries (G2R-814) | `upsert_draft_values` matches an entry sent without a `value_id` by its code and updates it (CSV import and API sync rely on that). An entry sent with `create_only: true` (the New entry dialog) is refused with `G2P-CAT-409` ("value_code X is already used by value Y") when its code or id is already in the draft, instead of updating that entry. The check runs on the draft read right after the list row is locked, in the same transaction, so of two concurrent creates of one code the second is refused. `value_id` keeps its default, the code. An API without the hook ignores `create_only` and upserts as before |
@@ -204,6 +226,8 @@ triggers come with the hook. No SQL runs after the pack load, and geo units get 
 | `tests/run.sh sql` | `tests/sql/test_hook_triggers.sh`: installs the hook's `mds_id` and certification triggers on a throwaway copy of the local database and checks them (JSON-null save, new value, next version, catalogue vs lookup) | `postgres:16`; source DB from `SRC_CONTAINER` (default `coss-postgres`) or `SRC_DUMP` |
 | `tests/run.sh e2e` | The real API with the hook on that throwaway copy (`tests/e2e/catalog_rules_e2e.py`): certification on new and switched catalogs, UNCERTIFIED for UI entries and CERTIFIED for synced ones, schema saves keep the field, strict catalogs still publish, Group never changes the type, a type-only change takes effect | `postgres:16` + the API image |
 
+GitHub runs `ui` and `api` on every push and pull request (`.github/workflows/checks.yml`).
+
 Run `ui` and `api` before every merge that touches `ui/overrides/` or `sitecustomize.py`, and `api`
 again after changing the API image tag. Run `sql` and `e2e` after changing the triggers in `sitecustomize.py`.
 
@@ -211,7 +235,7 @@ again after changing the API image tag. Run `sql` and `e2e` after changing the t
 
 - The hook patches upstream internals by name. An upstream refactor can switch a feature off.
   Watch the start-up log lines (section 6) and run `tests/run.sh api` against the new image.
-- CSV import: no multi-line cells, a lone apostrophe breaks a row, and the import replaces each
+- CSV import: no multi-line cells, a lone apostrophe in an unquoted cell breaks a row (it is reported), and the import replaces each
   value's attributes.
 - Integrations is a UI prototype with no backend.
 - Fixed: the `mds_id` trigger used to turn an entry saved with no fields (`attributes` = JSON

@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Link, usePathname } from "@/i18n/navigation";
 import { useAuth } from "@/context/Authcontext";
-import { Home, MapPin, Database, BookOpen, Package, History, RefreshCw } from "lucide-react";
+import { Home, MapPin, Database, BookOpen, Package, History, RefreshCw, LogOut, ClipboardCheck } from "lucide-react";
 
 export default function Layout({ children }: { children: ReactNode }) {
   const t = useTranslations();
@@ -45,6 +45,13 @@ export default function Layout({ children }: { children: ReactNode }) {
       isActive: pathname === "/geo-locations" || pathname.startsWith("/geo-locations/"),
     },
     {
+      id: "pending-work",
+      href: "/pending-work",
+      label: "Pending Work",
+      Icon: ClipboardCheck,
+      isActive: pathname === "/pending-work",
+    },
+    {
       id: "integrations",
       href: "/integrations",
       label: "Integrations",
@@ -67,40 +74,65 @@ export default function Layout({ children }: { children: ReactNode }) {
     user?.sub ||
     "User";
 
+  const initials =
+    String(displayName)
+      .split(/[\s@._-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part: string) => part[0]?.toUpperCase())
+      .join("") || "U";
+
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="bg-black text-white flex flex-col shrink-0 sticky top-0 h-screen w-(--sidebar-width) py-7">
+    <div className="flex min-h-screen flex-col pt-2.5 md:flex-row">
+      {/* ATI strip across the top of every page, as on ATI's own sites: Soil, then the brand colours. */}
+      <div className="fixed inset-x-0 top-0 z-50 flex h-2.5" aria-hidden="true">
+        <span className="basis-[52%] bg-(--color-ati-soil)" />
+        <span className="flex-1 bg-(--color-ati-green)" />
+        <span className="flex-1 bg-(--color-ati-yellow)" />
+        <span className="flex-1 bg-(--color-ati-red)" />
+        <span className="flex-1 bg-(--color-ati-orange)" />
+        <span className="flex-1 bg-(--color-ati-green-1)" />
+      </div>
+      <aside className="sticky top-2.5 flex h-[calc(100vh-0.625rem)] w-(--sidebar-width) shrink-0 flex-col bg-linear-to-b from-(--color-sidebar) to-(--color-sidebar-deep) text-white shadow-[4px_0_24px_rgba(0,64,32,0.18)]">
         <Link
           href="/"
           title={t("home")}
-          className="px-6 pb-7 flex flex-col items-start border-b border-[rgba(255,255,255,0.08)] mb-5"
+          className="mx-3 mt-6 mb-5 flex flex-col items-start gap-4 rounded-2xl px-3 py-2 transition-colors duration-150 hover:bg-white/5"
         >
-          <img
-            src="/openg2p-logo-horizontal.svg"
-            alt="OpenG2P"
-            className="w-41.75 h-auto block"
-          />
-          <span className="text-[20px] font-medium text-white mt-6 leading-[1.2]">{t("master_data")}</span>
+          {/* ARTI logo as on ATI's own sites on a dark background: the symbol in its colours, the lettering white. */}
+          <img src="/arti-logo.png" alt="Ethiopian ARTI" className="block h-auto w-full max-w-56" />
+          <span className="text-[22px] font-extrabold uppercase leading-none tracking-[0.03em] text-white">{t("master_data")}</span>
         </Link>
-        <nav className="flex-1">
+        <div className="mx-6 mb-4 h-px bg-white/12" />
+        <nav className="flex flex-1 flex-col gap-1 px-3">
           {NAV.map((item) => {
             return (
               <Link
                 key={item.id}
                 href={item.href}
-                className={`flex items-center gap-3 px-5 text-[16px] py-3 text-[rgba(255,255,255,0.72)] font-medium border-l-[3px] border-transparent transition-all duration-150 ${item.isActive ? "bg-[rgba(244,187,27,0.14)] text-(--color-yellow) border-l-(--color-yellow)" : "hover:bg-[rgba(244,187,27,0.08)] hover:text-white"}`}
+                className={`group relative flex items-center gap-3 rounded-xl px-4 py-2.5 text-[15px] font-medium transition-all duration-150 ${item.isActive ? "bg-(--color-sidebar-active) font-semibold text-(--color-ati-green-dark) shadow-[0_4px_14px_rgba(0,0,0,0.18)]" : "text-white/85 hover:bg-white/10 hover:text-white"}`}
               >
-                <item.Icon size={18} className={item.isActive ? "text-(--color-yellow)" : ""} />
+                <item.Icon size={18} className={item.isActive ? "text-(--color-ati-green-dark)" : "text-white/75 group-hover:text-white"} />
                 {item.label}
               </Link>
             );
           })}
         </nav>
-        <div className="px-6 py-4 border-t border-[rgba(255,255,255,0.08)] flex flex-col gap-2.5">
-          <div className="flex flex-col gap-0.5">
-            <div className="text-white text-[16px] font-medium overflow-hidden text-ellipsis whitespace-nowrap">{displayName}</div>
+        <div className="relative z-10 mx-3 mb-6 rounded-2xl border border-white/15 bg-[#00552C]/80 p-3 backdrop-blur-sm">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-(--color-sidebar-active) text-[14px] font-bold text-(--color-ati-green-dark)">
+              {initials}
+            </span>
+            <div className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[15px] font-medium text-white" title={displayName}>
+              {displayName}
+            </div>
           </div>
-          <button type="button" className="bg-transparent text-white border border-gray-400 rounded-[10px] text-[16px] px-3 py-2 cursor-pointer hover:bg-gray-600 hover:text-white transition-all duration-150 flex items-center gap-2" onClick={logout}>
+          <button
+            type="button"
+            className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/35 bg-transparent px-3 py-2 text-[14px] font-medium text-white transition-all duration-150 hover:border-white/60 hover:bg-white/10"
+            onClick={logout}
+          >
+            <LogOut size={16} />
             {t("logout")}
           </button>
         </div>

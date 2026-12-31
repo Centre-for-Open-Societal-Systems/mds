@@ -258,7 +258,7 @@ export default function AttributeValuesView({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-2xs"
                         >
                             <Edit3 size={16} />
-                            <span>{t("cat_open_draft") || "Edit catalogue"}</span>
+                            <span>{isCatalog ? t("cat_open_draft") : t("cat_open_draft_lookup")}</span>
                         </button>
                     )}
                     <label className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700">
@@ -566,6 +566,7 @@ export default function AttributeValuesView({
                 schemaProperties={schemaProps}
                 onClose={() => setDrawerValue(null)}
                 onEditCatalog={onEditCatalog}
+                editLabel={isCatalog ? t("cat_open_draft") : t("cat_open_draft_lookup")}
             />
 
             {/* CSV Import Dialog */}

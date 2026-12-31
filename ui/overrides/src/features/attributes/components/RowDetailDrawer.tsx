@@ -12,6 +12,8 @@ interface RowDetailDrawerProps {
     schemaProperties?: Record<string, any>;
     onClose: () => void;
     onEditCatalog?: () => void;
+    /** Button label: "Edit catalogue" or "Edit lookup", by the list's type. */
+    editLabel?: string;
 }
 
 export default function RowDetailDrawer({
@@ -19,6 +21,7 @@ export default function RowDetailDrawer({
     value,
     schemaProperties,
     onClose,
+    editLabel,
     onEditCatalog,
 }: RowDetailDrawerProps) {
     const t = useTranslations();
@@ -166,7 +169,7 @@ export default function RowDetailDrawer({
                                 className="inline-flex items-center gap-2 px-4 py-2 text-[14px] font-semibold text-black bg-[#f4bb1b] hover:bg-[#e5ad10] rounded-lg transition-colors cursor-pointer shadow-xs"
                             >
                                 <Edit3 size={16} />
-                                <span>{t("cat_open_draft") || "Edit catalogue"}</span>
+                                <span>{editLabel || t("cat_open_draft")}</span>
                             </button>
                         ) : null}
                     </div>

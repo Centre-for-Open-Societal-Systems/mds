@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ChevronDown, ChevronRight, Lock, Sparkles, Layers } from "lucide-react";
 import Button from "@/components/Button";
@@ -15,6 +15,7 @@ import {
     explainSaveError,
     problemText,
     type FieldProblem,
+    ownFieldProblems,
 } from "@/features/catalogue/entryErrors";
 import { isCatalogDataset } from "@/features/catalogue/classification";
 import { certificationLabel, certificationOptions, initialCertification } from "@/features/catalogue/certification";
@@ -101,9 +102,14 @@ export default function AttributeValueDialog({
     );
     const [error, setError] = useState("");
     const [displayError, setDisplayError] = useState("");
-    // What stops the entry from being saved, each naming its field (G2R-810). Code and Label
-    // problems are shown under those fields instead (error / displayError).
+    // What stops the entry from being saved, each naming its field (G2R-810). An empty Label or
+    // Code is listed here too (G2R-812), as well as under its field (error / displayError).
     const [problems, setProblems] = useState<FieldProblem[]>([]);
+    const displayInputRef = useRef<HTMLInputElement>(null);
+    const codeInputRef = useRef<HTMLInputElement>(null);
+    // Drops a Label or Code entry from the list next to Save once that field is filled.
+    const clearOwnProblem = (...fields: string[]) =>
+        setProblems((prev) => (prev.some((p) => p.field && fields.includes(p.field)) ? prev.filter((p) => !p.field || !fields.includes(p.field)) : prev));
     const [saving, setSaving] = useState(false);
 
     // Is this entry (same value_id) in the latest published version? Then its code is fixed.
@@ -119,7 +125,10 @@ export default function AttributeValueDialog({
     // Requirement 6: Automated code generation from display name
     const handleDisplayChange = (val: string) => {
         setDisplay(val);
-        if (val.trim()) setDisplayError("");
+        if (val.trim()) {
+            setDisplayError("");
+            clearOwnProblem("display");
+        }
         if (mode === "add" && !codeUserEdited) {
             const auto = val
                 .trim()
@@ -127,6 +136,10 @@ export default function AttributeValueDialog({
                 .replace(/[^A-Z0-9]+/g, "_")
                 .replace(/^_+|_+$/g, "");
             setCode(auto);
+            if (auto) {
+                setError("");
+                clearOwnProblem("value_code");
+            }
         }
     };
 
@@ -176,8 +189,15 @@ export default function AttributeValueDialog({
         // The catalogue's own fields, checked against its schema before anything is sent.
         // certification_status is set by its own dropdown; mds_id is assigned by the server.
         const fieldProblems = checkEntryAttributes(list.attribute_schema, attributes, ["certification_status", "mds_id"]);
-        setProblems(fieldProblems);
-        if (displayMissing || !finalCode || fieldProblems.length) return;
+        // The list next to Save names every problem, Label and Code first (G2R-812): their own
+        // messages sit at the top of the dialog, out of view when Save is pressed.
+        setProblems([...ownFieldProblems(displayMissing, !finalCode), ...fieldProblems]);
+        if (displayMissing || !finalCode || fieldProblems.length) {
+            // Take the person to the first empty field of the two.
+            if (displayMissing) displayInputRef.current?.focus();
+            else if (!finalCode) codeInputRef.current?.focus();
+            return;
+        }
 
         setSaving(true);
         const finalAttributes: Record<string, unknown> = { ...attributes };
@@ -276,6 +296,7 @@ export default function AttributeValueDialog({
                     {/* Display Name placed first for natural entry workflow */}
                     <Field label={t("cat_display")} required={mode === "add"}>
                         <input
+                            ref={displayInputRef}
                             type="text"
                             value={display}
                             onChange={(e) => handleDisplayChange(e.target.value)}
@@ -296,9 +317,14 @@ export default function AttributeValueDialog({
                             <input
                                 type="text"
                                 value={code}
+                                ref={codeInputRef}
                                 onChange={(e) => {
                                     setCode(e.target.value);
                                     setCodeUserEdited(true);
+                                    if (e.target.value.trim()) {
+                                        setError("");
+                                        clearOwnProblem("value_code");
+                                    }
                                 }}
                                 readOnly={codeLocked}
                                 className={`${inputClass}${codeLocked ? " bg-gray-100 text-gray-600" : ""}`}
